@@ -1,0 +1,12 @@
+{
+  "name": "night-desk-market",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "start": "node index.mjs",
+    "test": "node --test market.test.mjs"
+  },
+  "dependencies": { "ws": "^8.18.3" }
+}
