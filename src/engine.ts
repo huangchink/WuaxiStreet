@@ -251,18 +251,33 @@ const practiceBase: Record<SymbolId, number> = { AAPL: 234.82, MSFT: 458.36, NVD
 const pricePath = [0, .002, -.003, .001, .008, .006, .016, .011, .020, .017, .024, .013, .010, -.002, .004, .002]
 const PERIOD = 480
 
-/** Synthetic periodic series with distinct phases. No historical market data is used. */
-export function practiceTicks(step: number, time: number): Tick[] {
+export interface PracticeReference {
+  step: number
+  prices: Record<SymbolId, number>
+}
+
+function practiceFactor(step: number, index: number): number {
+  const phase = ((Math.trunc(step) + 117 * index) % PERIOD + PERIOD) % PERIOD
+  const segment = phase * pricePath.length / PERIOD
+  const left = Math.floor(segment)
+  const fraction = segment - left
+  const a = pricePath[left]!
+  const b = pricePath[(left + 1) % pricePath.length]!
+  const theta = phase * 2 * Math.PI / PERIOD
+  const variation = .0017 * Math.sin(17 * theta) + .0011 * Math.sin(63 * theta + index)
+  return 1 + a + (b - a) * fraction + variation
+}
+
+/** Reference prices set the level of the simulated path. All movements are synthetic. */
+export function practiceTicks(step: number, time: number, reference?: PracticeReference): Tick[] {
   return SYMBOLS.map((symbol, index) => {
-    const phase = ((Math.trunc(step) + 117 * index) % PERIOD + PERIOD) % PERIOD
-    const segment = phase * pricePath.length / PERIOD
-    const left = Math.floor(segment)
-    const fraction = segment - left
-    const a = pricePath[left]!
-    const b = pricePath[(left + 1) % pricePath.length]!
-    const theta = phase * 2 * Math.PI / PERIOD
-    const variation = .0017 * Math.sin(17 * theta) + .0011 * Math.sin(63 * theta + index)
-    const price = practiceBase[symbol] * (1 + a + (b - a) * fraction + variation)
+    const factor = practiceFactor(step, index)
+    if (reference) {
+      const ratio = factor / practiceFactor(reference.step, index)
+      const base = reference.prices[symbol]
+      return { symbol, price: ratio === 1 ? base : Math.round(base * ratio * 100) / 100, time }
+    }
+    const price = practiceBase[symbol] * factor
     return { symbol, price: Math.round(price * 100) / 100, time }
   })
 }

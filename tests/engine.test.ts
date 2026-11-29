@@ -5,6 +5,21 @@ import type { Side, SymbolId, Tick } from '../src/engine.ts'
 
 const START = Date.UTC(2026, 0, 5, 15)
 
+test('以收盤價為練習基準，基準步等價且保留前後的相對模擬走勢', () => {
+  const prices = { AAPL: 358.54, MSFT: 492.85, NVDA: 150.49 }
+  const reference = { step: 79, prices }
+  const atReference = practiceTicks(reference.step, START, reference)
+  assert.deepEqual(atReference, SYMBOLS.map(symbol => ({ symbol, price: prices[symbol], time: START })))
+  const oldReference = practiceTicks(reference.step, START)
+  for (const step of [0, 78, 80, 150, 499]) {
+    const oldPath = practiceTicks(step, START)
+    for (const [i, tick] of practiceTicks(step, START, reference).entries()) {
+      const expectedRatio = oldPath[i]!.price / oldReference[i]!.price
+      assert.ok(Math.abs(tick.price / prices[tick.symbol] - expectedRatio) < .00015)
+    }
+  }
+})
+
 function trade(engine: TradingEngine, offset: number, price: number, symbol: SymbolId = 'AAPL') {
   return engine.tick({ symbol, price, time: START + offset }, START + offset)
 }

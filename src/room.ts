@@ -1,6 +1,13 @@
 import * as THREE from 'three';
 
-type Quote = {price: number; time: number; history?: number[]; source?: string};
+type Quote = {
+  price: number;
+  time: number;
+  history?: number[];
+  source?: string;
+  referenceOnly?: boolean;
+  marketDate?: string;
+};
 type RoomHooks = {
   onInteract: () => void;
   onProximity: (near: boolean) => void;
@@ -135,15 +142,24 @@ function paintDisplay(canvas: HTMLCanvasElement, slot: number, quotes: Record<st
   const label = (str: string, x: number, y: number, size: number, ink: string, bold = false) => {
     g.fillStyle = ink; g.font = (bold ? 'bold ' : '') + size + 'px Consolas, monospace'; g.fillText(str, x, y);
   };
-  label('ND  /  EQUITIES', 15, 20, 14, '#cde5e9', true);
+  label(q?.referenceOnly ? 'ND  /  REGULAR SESSION CLOSE' : 'ND  /  EQUITIES', 15, 20, 14, '#cde5e9', true);
   label('US  /  USD', w - 90, 20, 13, color);
+  if (q?.referenceOnly) {
+    label(ticker, 26, 112, 64, '#e7f3f2', true);
+    label('$' + q.price.toFixed(2), 24, 230, 92, color, true);
+    label((q.marketDate || 'DATE UNAVAILABLE') + '   /   US EASTERN', 26, 293, 25, '#c1d3da');
+    g.fillStyle = '#20343f'; g.fillRect(0, h - 48, w, 1);
+    label(q.source || 'US EQUITIES', 26, h - 21, 14, color);
+    label('CLOSING PRICE', w - 133, h - 21, 14, '#b9c9cd');
+    return;
+  }
   label(ticker, 18, 78, 39, '#e7f3f2', true);
   label(q ? q.price.toFixed(2) : '—', 18, 116, 33, color);
   label(q ? etClock.format(q.time) + ' ET' : 'AWAITING TAPE', w - 125, 110, 14, '#94a8b4');
-  plot(g, histories[ticker] || [], 18, 136, w - 36, h - 200, color);
+  plot(g, (q && histories[ticker]) || [], 18, 136, w - 36, h - 200, color);
   g.fillStyle = '#20343f'; g.fillRect(0, h - 48, w, 1);
-  label(q?.source || 'PRACTICE TAPE', 18, h - 21, 14, color);
-  label('LAST TRADE', w - 103, h - 21, 13, '#8ba0ab');
+  label(q?.source || 'AWAITING DATA', 18, h - 21, 14, color);
+  if (q) label(q.source === 'SIMULATION' ? 'SIMULATED TRADE' : 'LAST TRADE', w - 145, h - 21, 13, '#8ba0ab');
 }
 
 // The same camera, collision map and scene work on computers whose browser disables
@@ -545,6 +561,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   return {
     setQuotes(quotes: Record<string, Quote>, selected: string) {
       for (const [ticker, q] of Object.entries(quotes)) {
+        if (q.referenceOnly) { histories[ticker] = []; continue; }
         if (q.history?.length) histories[ticker] = q.history.slice(-90);
         else if (Number.isFinite(q.price) && latest[ticker]?.time !== q.time) {
           const list = histories[ticker] ||= []; list.push(q.price); if (list.length > 90) list.shift();
