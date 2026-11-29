@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import type { InteractId, NpcId, NpcState, SceneId } from './comedy.ts';
+import { buildComedyWorlds } from './world.ts';
+import type { DynamicWorldHandles, InteractSpot, NpcRig, RoomBuildKit } from './world.ts';
 
 type Quote = {
   price: number;
@@ -8,11 +11,29 @@ type Quote = {
   referenceOnly?: boolean;
   marketDate?: string;
 };
+
+export type RoomTarget = {
+  id: InteractId;
+  label: string;
+} | null;
+
+export interface ComedyRoomState {
+  scene: SceneId;
+  npcStates: Record<NpcId, NpcState>;
+  tickerText: string;
+  panicArmed: boolean;
+  panicAlarmUntil: number;
+  caffeineLevel: number;
+  pnl: number;
+  reducedMotion: boolean;
+}
+
 type RoomHooks = {
-  onInteract: () => void;
-  onProximity: (near: boolean) => void;
+  onInteract: (id: InteractId) => void;
+  onTargetChange: (target: RoomTarget) => void;
   onLookMode: (locked: boolean) => void;
 };
+
 const symbols = ['AAPL', 'MSFT', 'NVDA'];
 const etClock = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
@@ -116,17 +137,17 @@ function plot(g: CanvasRenderingContext2D, prices: number[], x: number, y: numbe
     x + i * w / Math.max(1, prices.length - 1),
     y + h - h * (.12 + (p - min) / span * .76),
   ]);
-  g.beginPath(); g.moveTo(points[0][0], y + h);
-  for (const [xx, yy] of points) g.lineTo(xx, yy);
-  g.lineTo(points[points.length - 1][0], y + h); g.closePath();
+  g.beginPath(); g.moveTo(points[0]![0]!, y + h);
+  for (const [xx, yy] of points) g.lineTo(xx!, yy!);
+  g.lineTo(points[points.length - 1]![0]!, y + h); g.closePath();
   const fill = g.createLinearGradient(0, y, 0, y + h);
   fill.addColorStop(0, color + '55'); fill.addColorStop(1, color + '04');
   g.fillStyle = fill; g.fill();
   g.beginPath(); g.strokeStyle = color; g.lineWidth = 3;
-  points.forEach(([xx, yy], i) => i ? g.lineTo(xx, yy) : g.moveTo(xx, yy));
+  points.forEach(([xx, yy], i) => i ? g.lineTo(xx!, yy!) : g.moveTo(xx!, yy!));
   g.stroke();
-  const last = points[points.length - 1];
-  g.beginPath(); g.arc(last[0], last[1], 3, 0, 2 * Math.PI);
+  const last = points[points.length - 1]!;
+  g.beginPath(); g.arc(last[0]!, last[1]!, 3, 0, 2 * Math.PI);
   g.fillStyle = color; g.fill();
 }
 
@@ -162,97 +183,201 @@ function paintDisplay(canvas: HTMLCanvasElement, slot: number, quotes: Record<st
   if (q) label(q.source === 'SIMULATION' ? 'SIMULATED TRADE' : 'LAST TRADE', w - 145, h - 21, 13, '#8ba0ab');
 }
 
-// The same camera, collision map and scene work on computers whose browser disables
-// WebGL. Store static world-space triangles once; draw only on camera or price changes.
+function isChainVisible(obj: THREE.Object3D | null): boolean {
+  let cursor = obj;
+  while (cursor) {
+    if (!cursor.visible) return false;
+    cursor = cursor.parent;
+  }
+  return true;
+}
+
+// Software fallback projector for browsers with WebGL disabled. Supports dynamic visibility
+// across scenes and moving NPC/prop transforms.
 function canvasProjector(surface: HTMLCanvasElement, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
   const g = surface.getContext('2d', {alpha:false})!;
-  type Vertex = {point: THREE.Vector3; u: number; v: number};
-  type Face = {vertices: Vertex[]; normal: THREE.Vector3; color: string; image?: HTMLCanvasElement; twoSided: boolean};
+  type LocalVertex = {point: THREE.Vector3; u: number; v: number};
+  type StaticFace = {kind: 'static'; owner: THREE.Object3D; vertices: LocalVertex[]; normal: THREE.Vector3; color: string; image?: HTMLCanvasElement; twoSided: boolean};
+  type DynamicFace = {kind: 'dynamic'; owner: THREE.Mesh; vertices: LocalVertex[]; localNormal: THREE.Vector3; mat: THREE.Material; twoSided: boolean};
   type ViewPoint = {x:number; y:number; z:number; u:number; v:number};
-  const faces: Face[] = [];
+
+  const staticFaces: StaticFace[] = [];
+  const dynamicFaces: DynamicFace[] = [];
   const light = new THREE.Vector3(-.45, .85, .32).normalize();
   const a = new THREE.Vector3(), b = new THREE.Vector3(), model = new THREE.Matrix4();
+  const normalMat = new THREE.Matrix3();
+  const w0 = new THREE.Vector3(), w1 = new THREE.Vector3(), w2 = new THREE.Vector3(), wn = new THREE.Vector3();
+
   scene.updateMatrixWorld(true);
   scene.traverse(object => {
     if (!(object instanceof THREE.Mesh)) return;
-    const mat = object.material as THREE.MeshStandardMaterial;
+    const mat = object.material as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial;
     if (mat.transparent) return;
     const geometry = object.geometry, pos = geometry.getAttribute('position'), uv = geometry.getAttribute('uv');
+    if (!pos) return;
     const ids = geometry.getIndex();
-    const image = mat.map?.image instanceof HTMLCanvasElement ? mat.map.image : undefined;
-    const instances = object instanceof THREE.InstancedMesh ? object.count : 1;
-    for (let instance = 0; instance < instances; instance++) {
-      model.copy(object.matrixWorld);
-      if (object instanceof THREE.InstancedMesh) {
-        const local = new THREE.Matrix4(); object.getMatrixAt(instance, local); model.multiply(local);
+    const twoSided = mat.side === THREE.DoubleSide;
+
+    if (object instanceof THREE.InstancedMesh) {
+      const image = mat.map?.image instanceof HTMLCanvasElement ? mat.map.image : undefined;
+      for (let instance = 0; instance < object.count; instance++) {
+        model.copy(object.matrixWorld);
+        const local = new THREE.Matrix4();
+        object.getMatrixAt(instance, local);
+        model.multiply(local);
+        const vertices: LocalVertex[] = [];
+        for (let i = 0; i < pos.count; i++) vertices.push({
+          point: new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(model),
+          u: uv ? uv.getX(i) : 0, v: uv ? 1 - uv.getY(i) : 0,
+        });
+        for (let i = 0; i < (ids?.count ?? pos.count); i += 3) {
+          const vs = [0,1,2].map(offset => vertices[ids ? ids.getX(i + offset) : i + offset]!);
+          const normal = a.subVectors(vs[1]!.point, vs[0]!.point).cross(b.subVectors(vs[2]!.point, vs[0]!.point)).clone().normalize();
+          const tint = mat.color.clone();
+          if (!(mat instanceof THREE.MeshBasicMaterial)) tint.multiplyScalar(.64 + Math.max(0, normal.dot(light)) * .93);
+          staticFaces.push({kind:'static', owner: object, vertices: vs, normal, color: tint.getStyle(), image, twoSided});
+        }
       }
-      const vertices: Vertex[] = [];
-      for (let i = 0; i < pos.count; i++) vertices.push({
-        point: new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(model),
-        u: uv ? uv.getX(i) : 0, v: uv ? 1 - uv.getY(i) : 0,
-      });
-      for (let i = 0; i < (ids?.count ?? pos.count); i += 3) {
-        const vs = [0,1,2].map(offset => vertices[ids ? ids.getX(i + offset) : i + offset]);
-        const normal = a.subVectors(vs[1].point, vs[0].point).cross(b.subVectors(vs[2].point, vs[0].point)).clone().normalize();
-        const tint = mat.color.clone();
-        if (!(mat instanceof THREE.MeshBasicMaterial)) tint.multiplyScalar(.64 + Math.max(0, normal.dot(light)) * .93);
-        faces.push({vertices: vs, normal, color: tint.getStyle(), image, twoSided: mat.side === THREE.DoubleSide});
-      }
+      return;
+    }
+
+    const vertices: LocalVertex[] = [];
+    for (let i = 0; i < pos.count; i++) vertices.push({
+      point: new THREE.Vector3().fromBufferAttribute(pos, i),
+      u: uv ? uv.getX(i) : 0, v: uv ? 1 - uv.getY(i) : 0,
+    });
+    for (let i = 0; i < (ids?.count ?? pos.count); i += 3) {
+      const vs = [0,1,2].map(offset => vertices[ids ? ids.getX(i + offset) : i + offset]!);
+      const localNormal = a.subVectors(vs[1]!.point, vs[0]!.point).cross(b.subVectors(vs[2]!.point, vs[0]!.point)).clone().normalize();
+      dynamicFaces.push({kind:'dynamic', owner: object, vertices: vs, localNormal, mat, twoSided});
     }
   });
+
   return () => {
-    const w = surface.width, h = surface.height, focal = h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
-    g.fillStyle = '#344661'; g.fillRect(0, 0, w, h);
+    const w = surface.width, h = surface.height;
+    if (w <= 0 || h <= 0) return;
+    const focal = h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+    const bgHex = scene.background instanceof THREE.Color ? '#' + scene.background.getHexString() : '#344661';
+    g.fillStyle = bgHex; g.fillRect(0, 0, w, h);
+    scene.updateMatrixWorld();
     camera.updateMatrixWorld();
     const m = camera.matrixWorldInverse.elements;
-    const queue: {points:ViewPoint[]; depth:number; face:Face}[] = [];
-    for (const face of faces) {
-      if (!face.twoSided && a.subVectors(camera.position, face.vertices[0].point).dot(face.normal) <= 0) continue;
-      const vertices = face.vertices.map(v => {
-        const {x,y,z} = v.point;
-        return {x:m[0]*x+m[4]*y+m[8]*z+m[12], y:m[1]*x+m[5]*y+m[9]*z+m[13],
-          z:-(m[2]*x+m[6]*y+m[10]*z+m[14]), u:v.u, v:v.v};
+    const queue: {points:ViewPoint[]; depth:number; color:string; image?:HTMLCanvasElement}[] = [];
+
+    const pushProjected = (
+      p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3,
+      u0: number, v0: number, u1: number, v1: number, u2: number, v2: number,
+      normal: THREE.Vector3, color: string, image: HTMLCanvasElement | undefined, twoSided: boolean,
+    ) => {
+      if (!twoSided && a.subVectors(camera.position, p0).dot(normal) <= 0) return;
+      const pts = [
+        {p: p0, u: u0, v: v0},
+        {p: p1, u: u1, v: v1},
+        {p: p2, u: u2, v: v2},
+      ];
+      const vertices = pts.map(({p, u, v}) => {
+        const {x, y, z} = p;
+        return {
+          x: m[0]*x + m[4]*y + m[8]*z + m[12],
+          y: m[1]*x + m[5]*y + m[9]*z + m[13],
+          z: -(m[2]*x + m[6]*y + m[10]*z + m[14]),
+          u, v,
+        };
       });
-      const clipped:ViewPoint[] = [];
-      for (let i=0; i<3; i++) {
-        const p = vertices[i], q = vertices[(i+1)%3];
+      const clipped: ViewPoint[] = [];
+      for (let i = 0; i < 3; i++) {
+        const p = vertices[i]!, q = vertices[(i + 1) % 3]!;
         if (p.z >= .035) clipped.push({...p});
         if ((p.z >= .035) === (q.z >= .035)) continue;
-        const fraction = (.035-p.z)/(q.z-p.z);
-        clipped.push({x:p.x+(q.x-p.x)*fraction, y:p.y+(q.y-p.y)*fraction,z:.035,
-          u:p.u+(q.u-p.u)*fraction,v:p.v+(q.v-p.v)*fraction});
+        const fraction = (.035 - p.z) / (q.z - p.z);
+        clipped.push({
+          x: p.x + (q.x - p.x) * fraction,
+          y: p.y + (q.y - p.y) * fraction,
+          z: .035,
+          u: p.u + (q.u - p.u) * fraction,
+          v: p.v + (q.v - p.v) * fraction,
+        });
       }
-      if (clipped.length < 3) continue;
+      if (clipped.length < 3) return;
       let depth = 0;
-      for (const p of clipped) {depth+=p.z; p.x = w*.5+p.x*focal/p.z; p.y = h*.5-p.y*focal/p.z;}
-      if (clipped.every(p=>p.x<0) || clipped.every(p=>p.x>w) || clipped.every(p=>p.y<0) || clipped.every(p=>p.y>h)) continue;
-      queue.push({points:clipped,depth:depth/clipped.length,face});
+      for (const p of clipped) {
+        depth += p.z;
+        p.x = w * .5 + p.x * focal / p.z;
+        p.y = h * .5 - p.y * focal / p.z;
+      }
+      if (clipped.every(p => p.x < 0) || clipped.every(p => p.x > w) || clipped.every(p => p.y < 0) || clipped.every(p => p.y > h)) return;
+      queue.push({points: clipped, depth: depth / clipped.length, color, image});
+    };
+
+    for (const face of staticFaces) {
+      if (!isChainVisible(face.owner)) continue;
+      const [va, vb, vc] = face.vertices;
+      pushProjected(va!.point, vb!.point, vc!.point, va!.u, va!.v, vb!.u, vb!.v, vc!.u, vc!.v, face.normal, face.color, face.image, face.twoSided);
     }
-    queue.sort((first,second)=>second.depth-first.depth);
-    for (const {points,face} of queue) {
-      g.beginPath(); g.moveTo(points[0].x,points[0].y);
-      for (let i=1; i<points.length; i++) g.lineTo(points[i].x,points[i].y);
+
+    const visCache = new Map<THREE.Object3D, boolean>();
+    for (const face of dynamicFaces) {
+      let visible = visCache.get(face.owner);
+      if (visible === undefined) {
+        visible = isChainVisible(face.owner);
+        visCache.set(face.owner, visible);
+      }
+      if (!visible) continue;
+      const mw = face.owner.matrixWorld;
+      const [va, vb, vc] = face.vertices;
+      w0.copy(va!.point).applyMatrix4(mw);
+      w1.copy(vb!.point).applyMatrix4(mw);
+      w2.copy(vc!.point).applyMatrix4(mw);
+      normalMat.getNormalMatrix(mw);
+      wn.copy(face.localNormal).applyMatrix3(normalMat).normalize();
+      const mat = face.mat as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial;
+      const tint = mat.color.clone();
+      if (!(mat instanceof THREE.MeshBasicMaterial)) tint.multiplyScalar(.64 + Math.max(0, wn.dot(light)) * .93);
+      const image = mat.map?.image instanceof HTMLCanvasElement ? mat.map.image : undefined;
+      pushProjected(w0, w1, w2, va!.u, va!.v, vb!.u, vb!.v, vc!.u, vc!.v, wn, tint.getStyle(), image, face.twoSided);
+    }
+
+    queue.sort((first, second) => second.depth - first.depth);
+    for (const {points, color, image} of queue) {
+      g.beginPath(); g.moveTo(points[0]!.x, points[0]!.y);
+      for (let i = 1; i < points.length; i++) g.lineTo(points[i]!.x, points[i]!.y);
       g.closePath();
-      if (!face.image) {g.fillStyle=face.color; g.fill(); g.strokeStyle=face.color; g.lineWidth=.65; g.stroke(); continue;}
-      const image=face.image;
-      for (let i=1; i<points.length-1; i++) {
-        const [p,q,r] = [points[0],points[i],points[i+1]];
-        const u1=(q.u-p.u)*image.width, v1=(q.v-p.v)*image.height, u2=(r.u-p.u)*image.width, v2=(r.v-p.v)*image.height;
-        const det=u1*v2-u2*v1;
-        if (Math.abs(det)<.0001) continue;
-        const xx=((q.x-p.x)*v2-(r.x-p.x)*v1)/det, xy=((r.x-p.x)*u1-(q.x-p.x)*u2)/det;
-        const yx=((q.y-p.y)*v2-(r.y-p.y)*v1)/det, yy=((r.y-p.y)*u1-(q.y-p.y)*u2)/det;
-        g.save(); g.beginPath(); g.moveTo(p.x,p.y); g.lineTo(q.x,q.y); g.lineTo(r.x,r.y); g.closePath(); g.clip();
-        g.setTransform(xx,yx,xy,yy,p.x-xx*p.u*image.width-xy*p.v*image.height,p.y-yx*p.u*image.width-yy*p.v*image.height);
-        g.drawImage(image,0,0); g.restore();
+      if (!image) { g.fillStyle = color; g.fill(); g.strokeStyle = color; g.lineWidth = .65; g.stroke(); continue; }
+      for (let i = 1; i < points.length - 1; i++) {
+        const [p, q, r] = [points[0]!, points[i]!, points[i + 1]!];
+        const u1 = (q.u - p.u) * image.width, v1 = (q.v - p.v) * image.height;
+        const u2 = (r.u - p.u) * image.width, v2 = (r.v - p.v) * image.height;
+        const det = u1 * v2 - u2 * v1;
+        if (Math.abs(det) < .0001) continue;
+        const xx = ((q.x - p.x) * v2 - (r.x - p.x) * v1) / det;
+        const xy = ((r.x - p.x) * u1 - (q.x - p.x) * u2) / det;
+        const yx = ((q.y - p.y) * v2 - (r.y - p.y) * v1) / det;
+        const yy = ((r.y - p.y) * u1 - (q.y - p.y) * u2) / det;
+        g.save(); g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(q.x, q.y); g.lineTo(r.x, r.y); g.closePath(); g.clip();
+        g.setTransform(xx, yx, xy, yy, p.x - xx * p.u * image.width - xy * p.v * image.height, p.y - yx * p.u * image.width - yy * p.v * image.height);
+        g.drawImage(image, 0, 0); g.restore();
       }
     }
   };
 }
 
+const SCENE_BG: Record<SceneId, number> = {
+  floor: 0x344661,
+  rooftop: 0x162238,
+  yacht: 0x4ca0d6,
+  park: 0x1b2430,
+};
+
+const SCENE_SPAWN: Record<SceneId, { pos: [number, number, number]; look: [number, number, number] }> = {
+  floor: { pos: [.79, 1.55, 1.57], look: [-.24, 1.265, -1.35] },
+  rooftop: { pos: [0, 1.55, 3.2], look: [0, 1.55, -4.8] },
+  yacht: { pos: [0, 1.55, 2.4], look: [0, 1.45, -3.5] },
+  park: { pos: [-0.3, 1.55, 2.6], look: [0.4, 1.1, -1.5] },
+};
+
 export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x344661);
+  scene.background = new THREE.Color(SCENE_BG.floor);
   const gpuCanvas = document.createElement('canvas');
   const context = gpuCanvas.getContext('webgl2', {antialias:true, powerPreference:'low-power'});
   let renderer: THREE.WebGLRenderer | undefined;
@@ -266,9 +391,9 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   const surface = renderer?.domElement ?? canvasOf(1, 1);
   Object.assign(surface.style, {display: 'block', width: '100%', height: '100%', outline: 'none', touchAction: 'none', cursor: 'grab'});
   surface.tabIndex = 0;
-  surface.setAttribute('aria-label', '第一人稱交易室，點擊轉頭，WASD 移動，E 使用終端');
+  surface.setAttribute('aria-label', '第一人稱交易室，點擊轉頭，WASD 移動，E 互動');
   container.appendChild(surface);
-  const camera = new THREE.PerspectiveCamera(55, 1, .035, 100);
+  const camera = new THREE.PerspectiveCamera(55, 1, .035, 120);
   camera.rotation.order = 'YXZ';
   const resources = new Set<{dispose: () => void}>();
   function keep<T extends {dispose: () => void}>(resource: T): T {
@@ -289,27 +414,32 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     object.position.set(x, y, z); parent.add(object); return object;
   };
   const unit = keep(new THREE.BoxGeometry(1, 1, 1));
-  // Batch stationary cuboids, particularly the window mullions, keycaps and parquet.
   const boxBatches = new Map<THREE.Material, THREE.Matrix4[]>();
   const transform = new THREE.Object3D();
-  function box(x: number, y: number, z: number, w: number, h: number, d: number, mat: THREE.Material, ry = 0, rx = 0, rz = 0) {
+  function batchBox(x: number, y: number, z: number, w: number, h: number, d: number, mat: THREE.Material, ry = 0, rx = 0, rz = 0) {
     transform.position.set(x, y, z); transform.rotation.set(rx, ry, rz, 'YXZ');
     transform.scale.set(w, h, d); transform.updateMatrix();
     let batch = boxBatches.get(mat);
     if (!batch) {batch = []; boxBatches.set(mat, batch);}
     batch.push(transform.matrix.clone());
   }
-  const black = material(0x18252e, .48, .29);
-  const iron = material(0x334047, .43, .45);
-  const paleIron = material(0x7a8180, .38, .44);
-  const darkWall = material(0x424c55);
-  const walnut = material(0x715341, .69);
-  const deskEdge = material(0x503f33);
-  const matte = material(0x263135, .95);
-  const shell = material(0x20282c, .72);
-  const keyboard = material(0x41484a);
-  const teal = unlit(0x8dd4bb), amber = unlit(0xeac88f);
-  const warmWhite = unlit(0xf5d9af), windowSeal = material(0x303b42, .45, .27);
+  function worldBox(x: number, y: number, z: number, w: number, h: number, d: number, mat: THREE.Material, ry = 0, rx = 0, rz = 0, parent: THREE.Object3D = scene) {
+    if (parent.name === 'scene-floor' && ry === 0 && rx === 0 && rz === 0) {
+      batchBox(x, y, z, w, h, d, mat, ry, rx, rz);
+      return new THREE.Mesh();
+    }
+    const obj = mesh(new THREE.BoxGeometry(w, h, d), mat, x, y, z, parent);
+    obj.rotation.set(rx, ry, rz, 'YXZ');
+    return obj;
+  }
+  function rod(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, radius: number, mat: THREE.Material, parent: THREE.Object3D = scene) {
+    const a = new THREE.Vector3(x1, y1, z1), b = new THREE.Vector3(x2, y2, z2);
+    const mid = a.clone().lerp(b, .5);
+    const cylinder = mesh(new THREE.CylinderGeometry(radius, radius, a.distanceTo(b), 8), mat, mid.x, mid.y, mid.z, parent);
+    cylinder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.sub(a).normalize());
+    return cylinder;
+  }
+
   scene.add(new THREE.HemisphereLight(0xe0edff, 0x736152, 1.55));
   const sun = new THREE.DirectionalLight(0xffdfc9, 2.05);
   sun.position.set(-4, 5, -5); scene.add(sun);
@@ -318,52 +448,53 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
 
   const skyMap = texture(cityPainting());
   const skyWall = keep(new THREE.MeshBasicMaterial({map: skyMap, side: THREE.DoubleSide}));
-  mesh(new THREE.PlaneGeometry(89, 24, 18, 3), skyWall, 0, 6.9, -33);
-  const leftSky = mesh(new THREE.PlaneGeometry(90, 24, 18, 3), skyWall, -34, 6.9, -2);
-  leftSky.rotation.y = Math.PI / 2;
-  const rightSky = mesh(new THREE.PlaneGeometry(90, 24, 18, 3), skyWall, 34, 6.9, -2);
-  rightSky.rotation.y = -Math.PI / 2;
-  const floorColors = [0x565652, 0x5e5c56, 0x545450, 0x605d56].map(v => material(v, .83));
-  box(0, -.12, 0, 11.8, .21, 11.4, matte);
-  for (let i = 0; i < 43; i++) {
-    const x = -5.78 + i * .273;
-    for (let j = -1; j <= 4; j++) {
-      const z = -4.67 + j * 2.42 + (i % 3) * .78;
-      if (z > 6.8 || z < -5.6) continue;
-      box(x, -.006, z, .269, .019, 2.413, floorColors[(i + j + 5) % 4]);
-    }
-  }
-  box(0, 3.70, .2, 11.9, .18, 11.1, darkWall);
-  box(0, 1.82, 5.55, 11.9, 3.64, .18, darkWall);
-  box(5.83, 1.82, .3, .15, 3.64, 10.6, darkWall);
-  // Low sills leave the skyline visible over the workstation.
-  box(0, .22, -4.72, 11.8, .44, .17, darkWall);
-  box(0, .445, -4.69, 11.8, .055, .26, iron);
-  box(-5.80, .22, .33, .17, .44, 10.55, darkWall);
-  box(-5.79, .445, .33, .24, .055, 10.55, iron);
-  for (let i = 0; i <= 7; i++) {
-    const x = -5.81 + i * 1.66;
-    box(x, 2.02, -4.72, .075, 3.2, .13, windowSeal);
-    box(x - .026, 2.02, -4.648, .012, 3.2, .012, paleIron);
-  }
-  box(0, 3.42, -4.70, 11.75, .046, .1, windowSeal);
-  for (let z = -4.73; z < 5.6; z += 1.65) box(-5.81, 2.02, z, .14, 3.2, .075, windowSeal);
-  for (const x of [-3.7, -.6, 2.6]) {
-    box(x, 3.47, -.5, .16, .07, 6.6, black);
-    box(x, 3.426, -.5, .075, .016, 6.46, warmWhite);
-  }
 
-  // Desk top, flush modesty panel, underframe and two rectangular steel legs.
-  box(-.07, .775, -.98, 3.36, .083, 1.27, walnut);
-  box(-.07, .726, -.98, 3.32, .025, 1.245, deskEdge);
-  box(-.07, .805, -.985, 2.57, .027, .93, matte);
+  // Build expanded multi-scene world first so floor meshes go under world.groups.floor
+  let floorGroup!: THREE.Group;
+  const kit: RoomBuildKit = {
+    keep,
+    material,
+    unlit,
+    texture,
+    mesh,
+    box: worldBox,
+    rod,
+    canvasOf,
+    skyWallMat: skyWall,
+  };
+  const world: DynamicWorldHandles = buildComedyWorlds(scene, kit);
+  floorGroup = world.groups.floor;
+
+  // Floor exterior skyline
+  mesh(new THREE.PlaneGeometry(89, 24, 18, 3), skyWall, 0, 6.9, -33, floorGroup);
+  const leftSky = mesh(new THREE.PlaneGeometry(90, 24, 18, 3), skyWall, -34, 6.9, -2, floorGroup);
+  leftSky.rotation.y = Math.PI / 2;
+  const rightSky = mesh(new THREE.PlaneGeometry(90, 24, 18, 3), skyWall, 34, 6.9, -2, floorGroup);
+  rightSky.rotation.y = -Math.PI / 2;
+
+  const black = material(0x18252e, .48, .29);
+  const iron = material(0x334047, .43, .45);
+  const paleIron = material(0x7a8180, .38, .44);
+  const walnut = material(0x715341, .69);
+  const deskEdge = material(0x503f33);
+  const matte = material(0x263135, .95);
+  const shell = material(0x20282c, .72);
+  const keyboard = material(0x41484a);
+  const teal = unlit(0x8dd4bb);
+  const warmWhite = unlit(0xf5d9af);
+
+  // Main Desk top, flush modesty panel, underframe and two rectangular steel legs.
+  batchBox(-.07, .775, -.98, 3.36, .083, 1.27, walnut);
+  batchBox(-.07, .726, -.98, 3.32, .025, 1.245, deskEdge);
+  batchBox(-.07, .805, -.985, 2.57, .027, .93, matte);
   for (const x of [-1.5, 1.37]) {
-    box(x, .37, -1.0, .084, .70, .092, iron);
-    box(x, .071, -.97, .12, .09, 1.05, black);
-    box(x, .704, -.97, .13, .06, .99, iron);
+    batchBox(x, .37, -1.0, .084, .70, .092, iron);
+    batchBox(x, .071, -.97, .12, .09, 1.05, black);
+    batchBox(x, .704, -.97, .13, .06, .99, iron);
   }
-  box(-.07, .62, -1.21, 2.93, .13, .067, black);
-  box(-.07, .49, -1.49, 2.75, .26, .035, shell);
+  batchBox(-.07, .62, -1.21, 2.93, .13, .067, black);
+  batchBox(-.07, .49, -1.49, 2.75, .26, .035, shell);
+
   // Three independently textured monitors, gently curved around the player.
   const displays: Array<{canvas: HTMLCanvasElement; map: THREE.CanvasTexture}> = [];
   const displaySpecs = [
@@ -372,7 +503,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     {x: .77, z: -1.34, y: 1.32, w: .84, h: .47, a: -.255},
   ];
   displaySpecs.forEach(({x, y, z, w, h, a}, slot) => {
-    const mount = new THREE.Group(); mount.position.set(x, y, z); mount.rotation.y = a; scene.add(mount);
+    const mount = new THREE.Group(); mount.position.set(x, y, z); mount.rotation.y = a; floorGroup.add(mount);
     mesh(new THREE.BoxGeometry(w + .035, h + .054, .053), shell, 0, -.008, 0, mount);
     mesh(new THREE.BoxGeometry(w + .009, h + .009, .005), black, 0, 0, .03, mount);
     const canvas = canvasOf(704, 396); paintDisplay(canvas, slot, {}, {}, 'AAPL');
@@ -380,121 +511,220 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     const screenMat = keep(new THREE.MeshBasicMaterial({map}));
     mesh(new THREE.PlaneGeometry(w, h), screenMat, 0, 0, .034, mount);
     mesh(new THREE.BoxGeometry(.019, .003, .004), teal, w * .43, -h / 2 - .019, .029, mount);
-    box(x, .96, z - .02, .06, .29, .059, iron, a);
-    box(x, .834, z + .025, .323, .023, .206, iron, a);
+    batchBox(x, .96, z - .02, .06, .29, .059, iron, a);
+    batchBox(x, .834, z + .025, .323, .023, .206, iron, a);
     displays.push({canvas, map});
   });
-  box(-.18, .845, -.635, .681, .034, .229, black);
+
+  // Keyboard & mouse
+  batchBox(-.18, .845, -.635, .681, .034, .229, black);
   for (let row = 0; row < 5; row++) for (let col = 0; col < 17; col++) {
     if (row === 4 && col >= 4 && col <= 8) continue;
-    box(-.481 + col * .037, .867, -.716 + row * .039, .031, .014, .032,
+    batchBox(-.481 + col * .037, .867, -.716 + row * .039, .031, .014, .032,
       (row === 0 && col === 0) || (col === 13 && row === 3) ? iron : keyboard);
   }
-  box(-.263, .867, -.56, .18, .014, .032, keyboard);
-  const mouse = mesh(new THREE.SphereGeometry(1, 12, 10), keyboard, .365, .856, -.624);
-  mouse.scale.set(.052, .029, .078); box(.365, .884, -.646, .007, .004, .023, black);
-  function rod(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, radius: number, mat: THREE.Material) {
-    const a = new THREE.Vector3(x1, y1, z1), b = new THREE.Vector3(x2, y2, z2);
-    const mid = a.clone().lerp(b, .5);
-    const cylinder = mesh(new THREE.CylinderGeometry(radius, radius, a.distanceTo(b), 8), mat, mid.x, mid.y, mid.z);
-    cylinder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.sub(a).normalize());
-  }
+  batchBox(-.263, .867, -.56, .18, .014, .032, keyboard);
+  const mouse = mesh(new THREE.SphereGeometry(1, 12, 10), keyboard, .365, .856, -.624, floorGroup);
+  mouse.scale.set(.052, .029, .078); batchBox(.365, .884, -.646, .007, .004, .023, black);
+
   // Articulated brass task light, ceramic coffee cup and notebooks.
   const brass = material(0xb09764, .43, .36);
   const porcelain = material(0xc2bdb0, .23);
   const coffee = material(0x332c27);
-  mesh(new THREE.CylinderGeometry(.105, .13, .035, 24), brass, -1.55, .841, -.79);
-  rod(-1.55, .852, -.79, -1.55, 1.29, -.93, .014, brass);
-  rod(-1.55, 1.29, -.93, -1.36, 1.42, -.77, .012, brass);
-  const shade = mesh(new THREE.CylinderGeometry(.034, .088, .105, 24), brass, -1.35, 1.385, -.755);
+  mesh(new THREE.CylinderGeometry(.105, .13, .035, 24), brass, -1.55, .841, -.79, floorGroup);
+  rod(-1.55, .852, -.79, -1.55, 1.29, -.93, .014, brass, floorGroup);
+  rod(-1.55, 1.29, -.93, -1.36, 1.42, -.77, .012, brass, floorGroup);
+  const shade = mesh(new THREE.CylinderGeometry(.034, .088, .105, 24), brass, -1.35, 1.385, -.755, floorGroup);
   shade.rotation.z = .24;
-  const bulb = mesh(new THREE.CylinderGeometry(.078, .078, .004, 20), warmWhite, -1.338, 1.334, -.755);
+  const bulb = mesh(new THREE.CylinderGeometry(.078, .078, .004, 20), warmWhite, -1.338, 1.334, -.755, floorGroup);
   bulb.rotation.z = .24;
-  mesh(new THREE.CylinderGeometry(.05, .042, .092, 24), porcelain, .699, .873, -.742);
-  mesh(new THREE.CylinderGeometry(.043, .043, .003, 24), coffee, .699, .92, -.742);
-  const handle = mesh(new THREE.TorusGeometry(.025, .007, 7, 18), porcelain, .751, .873, -.742);
+  mesh(new THREE.CylinderGeometry(.05, .042, .092, 24), porcelain, .699, .873, -.742, floorGroup);
+  mesh(new THREE.CylinderGeometry(.043, .043, .003, 24), coffee, .699, .92, -.742, floorGroup);
+  const handle = mesh(new THREE.TorusGeometry(.025, .007, 7, 18), porcelain, .751, .873, -.742, floorGroup);
   handle.scale.x = .82;
-  box(1.19, .832, -.72, .245, .028, .18, material(0x52655c), -.15);
-  box(1.18, .855, -.716, .231, .016, .165, material(0xbfc3b2), -.09);
-  box(1.184, .869, -.716, .237, .011, .171, material(0x3b4950), -.09);
-  rod(1.09, .881, -.72, 1.25, .881, -.69, .006, brass);
-  // A rolling chair is parked far enough to leave a clear path to the desk.
+  batchBox(1.19, .832, -.72, .245, .028, .18, material(0x52655c), -.15);
+  batchBox(1.18, .855, -.716, .231, .016, .165, material(0xbfc3b2), -.09);
+  batchBox(1.184, .869, -.716, .237, .011, .171, material(0x3b4950), -.09);
+  rod(1.09, .881, -.72, 1.25, .881, -.69, .006, brass, floorGroup);
+
+  // Rolling chair
   const chairMat = material(0x35434a, .9);
   const chairX = 2.32, chairZ = -.15;
-  box(chairX, .49, chairZ, .53, .10, .49, chairMat, -.6);
-  box(chairX + .13, .78, chairZ - .20, .50, .51, .082, chairMat, -.6, -.09);
-  rod(chairX, .12, chairZ, chairX, .47, chairZ, .035, iron);
+  batchBox(chairX, .49, chairZ, .53, .10, .49, chairMat, -.6);
+  batchBox(chairX + .13, .78, chairZ - .20, .50, .51, .082, chairMat, -.6, -.09);
+  rod(chairX, .12, chairZ, chairX, .47, chairZ, .035, iron, floorGroup);
   for (let i = 0; i < 5; i++) {
     const dx = Math.cos(i * 1.257) * .285, dz = Math.sin(i * 1.257) * .285;
-    rod(chairX, .14, chairZ, chairX + dx, .076, chairZ + dz, .016, iron);
-    mesh(new THREE.SphereGeometry(.038, 8, 8), black, chairX + dx, .044, chairZ + dz);
+    rod(chairX, .14, chairZ, chairX + dx, .076, chairZ + dz, .016, iron, floorGroup);
+    mesh(new THREE.SphereGeometry(.038, 8, 8), black, chairX + dx, .044, chairZ + dz, floorGroup);
   }
-  // Printer credenza and a planted ficus give the side aisles depth on turning.
-  box(-3.92, .42, -3.07, 2.17, .75, .61, material(0x535650));
-  box(-3.92, .82, -3.07, 2.22, .048, .65, walnut);
+
+  // Printer credenza and planted ficus
+  batchBox(-3.92, .42, -3.07, 2.17, .75, .61, material(0x535650));
+  batchBox(-3.92, .82, -3.07, 2.22, .048, .65, walnut);
   for (const x of [-4.64, -3.93, -3.21]) {
-    box(x, .44, -2.755, .68, .65, .035, matte);
-    box(x, .59, -2.726, .16, .018, .029, paleIron);
+    batchBox(x, .44, -2.755, .68, .65, .035, matte);
+    batchBox(x, .59, -2.726, .16, .018, .029, paleIron);
   }
-  box(-4.28, .972, -3.08, .49, .245, .37, shell);
-  box(-4.28, 1.103, -3.08, .48, .021, .36, iron);
-  box(-4.28, .984, -2.89, .37, .061, .025, black);
-  box(-4.10, 1.01, -2.874, .021, .009, .005, teal);
+  batchBox(-4.28, .972, -3.08, .49, .245, .37, shell);
+  batchBox(-4.28, 1.103, -3.08, .48, .021, .36, iron);
+  batchBox(-4.28, .984, -2.89, .37, .061, .025, black);
+  batchBox(-4.10, 1.01, -2.874, .021, .009, .005, teal);
   const plantX = 3.83, plantZ = -3.69;
-  mesh(new THREE.CylinderGeometry(.33, .25, .49, 24), material(0xb5aaa0), plantX, .25, plantZ);
+  mesh(new THREE.CylinderGeometry(.33, .25, .49, 24), material(0xb5aaa0), plantX, .25, plantZ, floorGroup);
   const stem = material(0x72694d), leaves = [material(0x526c55), material(0x475b4c), material(0x68806a)];
-  rod(plantX, .43, plantZ, plantX + .09, 1.66, plantZ, .026, stem);
+  rod(plantX, .43, plantZ, plantX + .09, 1.66, plantZ, .026, stem, floorGroup);
   const leafGeo = keep(new THREE.SphereGeometry(1, 9, 6));
   for (let i = 0; i < 32; i++) {
     const a = i * 2.399, radius = .20 + .12 * Math.sin(i * .9), height = .82 + i * .027;
     const x = plantX + Math.cos(a) * radius, z = plantZ + Math.sin(a) * radius;
-    if (i % 3 === 0) rod(plantX, height - .2, plantZ, x, height, z, .008, stem);
-    const leaf = mesh(leafGeo, leaves[i % 3], x, height, z);
+    if (i % 3 === 0) rod(plantX, height - .2, plantZ, x, height, z, .008, stem, floorGroup);
+    const leaf = mesh(leafGeo, leaves[i % 3]!, x, height, z, floorGroup);
     leaf.rotation.set(.42 * Math.sin(a), -a, .47 * Math.cos(a)); leaf.scale.set(.134, .045, .076);
   }
-  // Contact shadows are baked into a soft radial decal, avoiding dynamic shadow maps.
+
+  // Contact shadows
   const shadowCanvas = canvasOf(96, 96), shadowG = shadowCanvas.getContext('2d')!;
   const smudge = shadowG.createRadialGradient(48, 48, 1, 48, 48, 47);
   smudge.addColorStop(0, 'rgba(0,6,12,.63)'); smudge.addColorStop(.58, 'rgba(0,6,12,.32)');
   smudge.addColorStop(1, 'rgba(0,6,12,0)'); shadowG.fillStyle = smudge; shadowG.fillRect(0, 0, 96, 96);
   const shadowMat = keep(new THREE.MeshBasicMaterial({map: texture(shadowCanvas), transparent: true, depthWrite: false}));
-  for (const [x, z, w, d] of [[0,-.98,4.05,1.96],[chairX,chairZ,.98,.92],[plantX,plantZ,.97,.85],[-3.92,-3.07,2.58,1.2]]) {
-    const shadow = mesh(new THREE.PlaneGeometry(w, d), shadowMat, x, .009, z); shadow.rotation.x = -Math.PI / 2;
+  for (const [x, z, w, d] of [
+    [0, -.98, 4.05, 1.96],
+    [chairX, chairZ, .98, .92],
+    [plantX, plantZ, .97, .85],
+    [-3.92, -3.07, 2.58, 1.2],
+    [-4.55, -.85, 2.4, 1.25],
+    [-6.8, 2.55, 1.6, 1.25],
+    [-6.75, 4.95, 1.65, 1.45],
+  ]) {
+    const shadow = mesh(new THREE.PlaneGeometry(w, d), shadowMat, x!, .009, z!, floorGroup);
+    shadow.rotation.x = -Math.PI / 2;
   }
+
+  // Commit instanced box batches inside floorGroup
   for (const [mat, matrices] of boxBatches) {
     const batch = new THREE.InstancedMesh(unit, mat, matrices.length);
-    matrices.forEach((matrix, i) => batch.setMatrixAt(i, matrix)); batch.computeBoundingSphere(); scene.add(batch);
+    matrices.forEach((matrix, i) => batch.setMatrixAt(i, matrix));
+    batch.computeBoundingSphere();
+    floorGroup.add(batch);
     resources.add(batch);
   }
 
   const softwareRender = renderer ? undefined : canvasProjector(surface, scene, camera);
-  let dirty = true, enabled = true, near: boolean | undefined, frame = 0, yaw = 0, pitch = 0;
+  let dirty = true, enabled = true, frame = 0, yaw = 0, pitch = 0;
   let prevTime = performance.now(), dragging = false, lastX = 0, lastY = 0, travel = 0, hasMoved = false;
+  let currentScene: SceneId = 'floor';
+  let currentTarget: RoomTarget = null;
+  let lastSoftDraw = 0;
+
+  // Comedy state & animation timers
+  let comedyState: ComedyRoomState = {
+    scene: 'floor',
+    npcStates: {
+      kevin: { id: 'kevin', name: '風控主管 Kevin', role: '背後靈風控', mood: 'nagging', prop: 'clipboard', line: '' },
+      ahzhe: { id: 'ahzhe', name: '實習生 冥燈阿哲', role: '行走反指標', mood: 'neutral', prop: 'phone', line: '' },
+      auntie: { id: 'auntie', name: '掃地阿姨 林姐', role: '隱藏大戶', mood: 'neutral', prop: 'mop', line: '' },
+      kai: { id: 'kai', name: '量化工程師 爆肝阿凱', role: '模型失控中', mood: 'panic', prop: 'can', line: '' },
+      senpai: { id: 'senpai', name: '天台吹風前輩', role: '2021 山頂駐守', mood: 'neutral', prop: 'bento', line: '' },
+    },
+    tickerText: '按 E 使用桌邊終端、敲木魚、擲硬幣或拜金牛！',
+    panicArmed: false,
+    panicAlarmUntil: 0,
+    caffeineLevel: 0,
+    pnl: 0,
+    reducedMotion: false,
+  };
+  let woodfishAnimUntil = 0;
+  let coinAnimUntil = 0;
+  let champagneAnimUntil = 0;
+
   const keys = new Set<string>();
   const controller = new AbortController();
   const listen = {signal: controller.signal};
-  const updateNear = () => {
-    const value = camera.position.z >= -1.0 && camera.position.z <= 1.73 && Math.abs(camera.position.x + .07) < 1.98;
-    if (value !== near) {near = value; handlers.onProximity(value);}
-  };
-  function reset() {
-    camera.position.set(.79, 1.55, 1.57);
-    camera.lookAt(-.24, 1.265, -1.35);
-    yaw = camera.rotation.y; pitch = camera.rotation.x; dirty = true; keys.clear(); updateNear();
+  const tmpSpotPos = new THREE.Vector3();
+  const lookDir = new THREE.Vector3();
+  const toSpot = new THREE.Vector3();
+
+  function spotPosition(spot: InteractSpot): THREE.Vector3 {
+    if (spot.anchor) {
+      spot.anchor.getWorldPosition(tmpSpotPos);
+      tmpSpotPos.y += spot.yOffset ?? 0;
+      return tmpSpotPos;
+    }
+    return tmpSpotPos.set(spot.x, spot.y, spot.z);
   }
-  reset();
+
+  function findTarget(): RoomTarget {
+    camera.getWorldDirection(lookDir);
+    let best: { spot: InteractSpot; score: number } | null = null;
+    for (const spot of world.spots) {
+      if (spot.scene !== currentScene || spot.id === 'terminal') continue;
+      const p = spotPosition(spot);
+      const dist = camera.position.distanceTo(p);
+      if (dist > spot.radius) continue;
+      toSpot.subVectors(p, camera.position).normalize();
+      const dot = lookDir.dot(toSpot);
+      if (dot < 0.72) continue;
+      const score = dot - dist * 0.06;
+      if (!best || score > best.score) best = { spot, score };
+    }
+    if (best) return { id: best.spot.id, label: best.spot.label };
+
+    if (currentScene === 'floor') {
+      const nearDesk = camera.position.z >= -1.0 && camera.position.z <= 1.73 && Math.abs(camera.position.x + .07) < 1.98;
+      if (nearDesk) return { id: 'terminal', label: '使用交易終端' };
+      const termSpot = world.spots.find(s => s.id === 'terminal');
+      if (termSpot) {
+        const p = spotPosition(termSpot);
+        const dist = camera.position.distanceTo(p);
+        toSpot.subVectors(p, camera.position).normalize();
+        if (dist <= termSpot.radius && lookDir.dot(toSpot) > 0.78) {
+          return { id: 'terminal', label: '使用交易終端' };
+        }
+      }
+    }
+    return null;
+  }
+
+  function updateTarget() {
+    const next = findTarget();
+    if (next?.id === currentTarget?.id && next?.label === currentTarget?.label) return;
+    currentTarget = next;
+    handlers.onTargetChange(next);
+  }
+
+  function applySceneSpawn(sceneId: SceneId) {
+    currentScene = sceneId;
+    for (const id of ['floor', 'rooftop', 'yacht', 'park'] as const) {
+      world.groups[id].visible = id === sceneId;
+    }
+    scene.background = new THREE.Color(SCENE_BG[sceneId]);
+    const spawn = SCENE_SPAWN[sceneId];
+    camera.position.set(spawn.pos[0], spawn.pos[1], spawn.pos[2]);
+    camera.lookAt(spawn.look[0], spawn.look[1], spawn.look[2]);
+    yaw = camera.rotation.y;
+    pitch = camera.rotation.x;
+    dirty = true;
+    keys.clear();
+    updateTarget();
+  }
+  applySceneSpawn('floor');
+
   function resize() {
     const w = Math.max(1, container.clientWidth), h = Math.max(1, container.clientHeight);
     if (renderer) renderer.setSize(w, h, false);
     else {surface.width = Math.round(w); surface.height = Math.round(h);}
-    dirty = true; camera.aspect = w/h;
+    dirty = true; camera.aspect = w / h;
     camera.fov = camera.aspect < 1.1 ? 67 : 54; camera.updateProjectionMatrix();
   }
   const resizeObserver = new ResizeObserver(resize); resizeObserver.observe(container); resize();
   const ownsLock = () => document.pointerLockElement === surface;
   function rotate(dx: number, dy: number) {
     yaw -= dx * .0021; pitch = THREE.MathUtils.clamp(pitch - dy * .0021, -1.18, 1.11);
-    camera.rotation.set(pitch, yaw, 0, 'YXZ'); dirty = true;
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    updateTarget();
+    dirty = true;
   }
   surface.addEventListener('pointerdown', event => {
     if (!enabled || event.button !== 0 || ownsLock()) return;
@@ -522,17 +752,161 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   window.addEventListener('keydown', event => {
     if (!enabled || editable(event.target) || event.altKey || event.metaKey || event.ctrlKey) return;
     if (['KeyW','KeyA','KeyS','KeyD'].includes(event.code)) {keys.add(event.code); event.preventDefault();}
-    if (event.code === 'KeyE' && !event.repeat && near) {event.preventDefault(); handlers.onInteract();}
+    if (event.code === 'KeyE' && !event.repeat && currentTarget) {
+      event.preventDefault();
+      handlers.onInteract(currentTarget.id);
+    }
   }, listen);
   window.addEventListener('keyup', event => {keys.delete(event.code);}, listen);
   window.addEventListener('blur', () => {keys.clear(); dragging = false;}, listen);
   document.addEventListener('visibilitychange', () => {if (document.hidden) keys.clear();}, listen);
-  function canStand(x: number, z: number) {
-    if (x < -5.47 || x > 5.48 || z < -4.34 || z > 5.10) return false;
-    if (x > -1.92 && x < 1.78 && z > -1.80 && z < -.15) return false;
-    if (x > -5.21 && x < -2.64 && z > -3.55 && z < -2.61) return false;
-    return Math.hypot(x - chairX, z - chairZ) > .48 && Math.hypot(x - plantX, z - plantZ) > .46;
+
+  function canStand(x: number, z: number): boolean {
+    if (currentScene === 'floor') {
+      if (x < -7.45 || x > 7.45 || z < -4.34 || z > 7.36) return false;
+      // Main desk
+      if (x > -1.92 && x < 1.78 && z > -1.80 && z < -.15) return false;
+      // Printer credenza
+      if (x > -5.21 && x < -2.64 && z > -3.55 && z < -2.61) return false;
+      // Quant Kai's desk
+      if (x > -5.75 && x < -3.35 && z > -1.65 && z < -.10) return false;
+      // Pantry espresso counter
+      if (x > -7.65 && x < -5.95 && z > 1.90 && z < 3.20) return false;
+      // Golden Bull Altar
+      if (x > -7.65 && x < -5.80 && z > 4.20 && z < 5.70) return false;
+      // Boss office front & west partitions (doorway open z ∈ [2.65, 4.25])
+      if (x > 3.72 && z > 1.92 && z < 2.48) return false;
+      if (x > 3.72 && x < 4.28 && z > 4.18) return false;
+      if (Math.hypot(x - 4.85, z - 6.45) <= .55) return false;
+      if (Math.hypot(x - 6.85, z - 4.4) <= .50) return false;
+      return Math.hypot(x - chairX, z - chairZ) > .48 && Math.hypot(x - plantX, z - plantZ) > .46;
+    }
+    if (currentScene === 'rooftop') {
+      if (x < -5.55 || x > 5.55 || z < -4.38 || z > 4.85) return false;
+      if (x > 2.7 && z > 0.6 && z < 3.0) return false;
+      if (Math.hypot(x - 2.3, z + 4.15) <= .48 || Math.hypot(x + 3.8, z + 4.15) <= .48) return false;
+      return true;
+    }
+    if (currentScene === 'yacht') {
+      if (x < -3.35 || x > 3.35 || z < -4.35 || z > 3.45) return false;
+      if (Math.hypot(x, z + 1.8) <= .72) return false;
+      if (Math.abs(x) > 1.72 && z > -1.85 && z < .25) return false;
+      if (Math.hypot(x - 1.45, z + 1.55) <= .48) return false;
+      return true;
+    }
+    // park
+    if (x < -4.9 || x > 4.9 || z < -4.0 || z > 3.85) return false;
+    if (x > -2.62 && x < -.58 && z > -1.96 && z < -.84) return false;
+    if (x > .2 && x < 2.02 && z > -2.35 && z < -.62) return false;
+    if (Math.hypot(x + 3.2, z + 1.8) <= .36) return false;
+    if (Math.hypot(x + .35, z + .55) <= .46) return false;
+    return true;
   }
+
+  function faceBillboard(rig: NpcRig): void {
+    const dx = camera.position.x - rig.root.position.x;
+    const dz = camera.position.z - rig.root.position.z;
+    rig.bubbleMesh.rotation.y = Math.atan2(dx, dz) - rig.root.rotation.y;
+  }
+
+  function animateNpcAndProps(nowMs: number, dt: number): boolean {
+    const t = nowMs * 0.001;
+    let moved = false;
+
+    if (currentScene === 'floor') {
+      // Kevin mood position + prop animation
+      const mood = comedyState.npcStates.kevin.mood;
+      const targetX = mood === 'happy' ? 2.15 : mood === 'box' ? 2.05 : 1.35;
+      const targetZ = mood === 'happy' ? -.45 : mood === 'box' ? .55 : 1.45;
+      const targetRy = mood === 'happy' ? -1.1 : mood === 'box' ? -1.85 : -2.6;
+      world.floorKevin.root.position.x += (targetX - world.floorKevin.root.position.x) * Math.min(1, dt * 3.5);
+      world.floorKevin.root.position.z += (targetZ - world.floorKevin.root.position.z) * Math.min(1, dt * 3.5);
+      world.floorKevin.root.rotation.y += (targetRy - world.floorKevin.root.rotation.y) * Math.min(1, dt * 4.5);
+      world.floorKevin.rightArm.rotation.x = mood === 'happy' ? -.65 + Math.sin(t * 3.2) * .12 : mood === 'nagging' ? -.35 + Math.sin(t * 8.5) * .14 : -.35;
+      faceBillboard(world.floorKevin);
+
+      // Ah-Zhe pacing
+      const azX = Math.sin(t * .55) * 2.1;
+      const azDir = Math.cos(t * .55) >= 0 ? Math.PI / 2 : -Math.PI / 2;
+      world.ahzhe.root.position.set(azX, 0, 2.95);
+      world.ahzhe.root.rotation.y = azDir;
+      world.ahzhe.leftArm.rotation.x = Math.sin(t * 4.4) * .35;
+      world.ahzhe.rightArm.rotation.x = -.45 + Math.cos(t * 4.4) * .2;
+      faceBillboard(world.ahzhe);
+
+      // Cleaning Auntie sweeping
+      const auX = -.3 + Math.sin(t * .26) * 2.55;
+      const auDir = Math.cos(t * .26) >= 0 ? Math.PI / 2 : -Math.PI / 2;
+      world.floorAuntie.root.position.set(auX, 0, 4.95);
+      world.floorAuntie.root.rotation.y = auDir;
+      world.floorAuntie.rightArm.rotation.z = Math.sin(t * 3.1) * .16;
+      faceBillboard(world.floorAuntie);
+
+      // Quant Kai alternating desk typing and crouching under desk
+      const crouching = Math.floor(t / 8) % 3 === 2;
+      const targetKaiY = crouching ? -.52 : 0;
+      const targetKaiZ = crouching ? -.45 : -.05;
+      world.kai.root.position.y += (targetKaiY - world.kai.root.position.y) * Math.min(1, dt * 5);
+      world.kai.root.position.z += (targetKaiZ - world.kai.root.position.z) * Math.min(1, dt * 5);
+      if (crouching) {
+        world.kai.leftArm.rotation.x = -2.1;
+        world.kai.rightArm.rotation.x = -2.1;
+        world.kai.head.rotation.x = .35 + Math.sin(t * 9) * .08;
+      } else {
+        world.kai.leftArm.rotation.x = -.7 + Math.sin(t * 16) * .22;
+        world.kai.rightArm.rotation.x = -.7 - Math.sin(t * 16) * .22;
+        world.kai.head.rotation.x = .12;
+      }
+      faceBillboard(world.kai);
+
+      // Panic cover & klaxon light
+      const targetCoverRx = comedyState.panicArmed ? -1.85 : 0;
+      world.panicCover.rotation.x += (targetCoverRx - world.panicCover.rotation.x) * Math.min(1, dt * 10);
+      const alarming = Date.now() < comedyState.panicAlarmUntil;
+      world.panicLight.intensity = alarming ? 2.4 + Math.sin(t * 18) * 1.9 : 0;
+      world.panicDomeMat.emissive.setHex(alarming || comedyState.panicArmed ? 0x6b0b08 : 0x000000);
+
+      // Woodfish mallet tap
+      if (nowMs < woodfishAnimUntil) {
+        const p = 1 - (woodfishAnimUntil - nowMs) / 220;
+        world.woodfishMallet.rotation.z = Math.sin(p * Math.PI) * .65;
+      } else {
+        world.woodfishMallet.rotation.z = 0;
+      }
+
+      // Coin flip spin
+      if (nowMs < coinAnimUntil) {
+        const p = 1 - (coinAnimUntil - nowMs) / 650;
+        world.luckyCoin.position.y = .835 + Math.sin(p * Math.PI) * .26;
+        world.luckyCoin.rotation.x = p * Math.PI * 8;
+      } else {
+        world.luckyCoin.position.y = .835;
+        world.luckyCoin.rotation.x = 0;
+      }
+      moved = true;
+    } else if (currentScene === 'rooftop') {
+      world.rooftopFan.rotation.y += dt * 4.2;
+      faceBillboard(world.senpai);
+      moved = true;
+    } else if (currentScene === 'yacht') {
+      world.yachtKevin.rightArm.rotation.x = -.55 + Math.sin(t * 2.8) * .15;
+      faceBillboard(world.yachtKevin);
+      if (nowMs < champagneAnimUntil) {
+        const p = 1 - (champagneAnimUntil - nowMs) / 700;
+        world.champagneGroup.position.y = 1.08 + Math.abs(Math.sin(p * Math.PI * 2)) * .14;
+      } else {
+        world.champagneGroup.position.y = 1.08;
+      }
+      moved = true;
+    } else if (currentScene === 'park') {
+      faceBillboard(world.parkAuntie);
+      moved = true;
+    }
+
+    return moved;
+  }
+
+  let baseY = 1.55;
   function render(time: number) {
     frame = requestAnimationFrame(render);
     const dt = Math.min((time - prevTime) / 1000, .05); prevTime = time;
@@ -540,22 +914,50 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     if (keys.size && enabled) {
       const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
       const side = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
-      const step = 2.18 * dt / Math.max(1, Math.hypot(side, forward));
+      const baseSpeed = comedyState.caffeineLevel >= 1
+        ? Math.min(4.2, 2.35 + comedyState.caffeineLevel * .42)
+        : 2.18;
+      const step = baseSpeed * dt / Math.max(1, Math.hypot(side, forward));
       const dx = (Math.cos(yaw) * side - Math.sin(yaw) * forward) * step;
       const dz = (-Math.sin(yaw) * side - Math.cos(yaw) * forward) * step;
       if (canStand(camera.position.x + dx, camera.position.z)) camera.position.x += dx;
       if (canStand(camera.position.x, camera.position.z + dz)) camera.position.z += dz;
       travel += Math.hypot(dx, dz);
-      camera.position.y = 1.55 + Math.sin(travel * 8.4) * .014;
-      updateNear(); dirty = true;
+      baseY = 1.55 + Math.sin(travel * 8.4) * .014;
+      updateTarget();
+      dirty = true;
     }
+
+    const animated = animateNpcAndProps(time, dt);
+    const shaking = comedyState.caffeineLevel >= 3 && !comedyState.reducedMotion;
+    if (shaking) {
+      const amp = .007 * Math.min(6, comedyState.caffeineLevel - 1);
+      camera.position.y = baseY + Math.sin(time * .043) * amp;
+      camera.rotation.set(pitch + Math.cos(time * .057) * amp, yaw + Math.sin(time * .051) * amp, 0, 'YXZ');
+      dirty = true;
+    } else {
+      camera.position.y = baseY;
+      camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    }
+
+    const activeFx = time < woodfishAnimUntil || time < coinAnimUntil || time < champagneAnimUntil || Date.now() < comedyState.panicAlarmUntil;
+    if (renderer && (animated || activeFx)) {
+      dirty = true;
+    } else if (!renderer && (animated || activeFx) && time - lastSoftDraw > 95) {
+      dirty = true;
+    }
+
     if (dirty) {
       if (renderer) renderer.render(scene, camera);
-      else softwareRender?.();
+      else {
+        softwareRender?.();
+        lastSoftDraw = time;
+      }
       dirty = false;
     }
   }
   frame = requestAnimationFrame(render);
+
   let latest: Record<string, Quote> = {};
   const histories: Record<string, number[]> = {};
   return {
@@ -571,11 +973,43 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       displays.forEach(({canvas, map}, i) => {paintDisplay(canvas, i, quotes, histories, selected); map.needsUpdate = true;});
       dirty = true;
     },
+    setComedyState(next: ComedyRoomState) {
+      const sceneChanged = next.scene !== currentScene;
+      comedyState = next;
+      if (sceneChanged) applySceneSpawn(next.scene);
+      world.updateNpcBubble(world.floorKevin, next.npcStates.kevin);
+      world.updateNpcBubble(world.yachtKevin, next.npcStates.kevin);
+      world.updateNpcBubble(world.ahzhe, next.npcStates.ahzhe);
+      world.updateNpcBubble(world.floorAuntie, next.npcStates.auntie);
+      world.updateNpcBubble(world.parkAuntie, next.npcStates.auntie);
+      world.updateNpcBubble(world.kai, next.npcStates.kai);
+      world.updateNpcBubble(world.senpai, next.npcStates.senpai);
+      world.updateMarquee(next.tickerText, Date.now() < next.panicAlarmUntil);
+      world.updateRooftopSign(next.pnl < 0);
+      world.hrDeskBox.visible = next.npcStates.kevin.mood === 'box';
+      updateTarget();
+      dirty = true;
+    },
+    setScene(nextScene: SceneId) {
+      if (nextScene !== currentScene) applySceneSpawn(nextScene);
+    },
+    triggerPropAnim(kind: 'woodfish' | 'coin' | 'panic' | 'champagne') {
+      const nowMs = performance.now();
+      if (kind === 'woodfish') woodfishAnimUntil = nowMs + 220;
+      else if (kind === 'coin') coinAnimUntil = nowMs + 650;
+      else if (kind === 'champagne') champagneAnimUntil = nowMs + 700;
+      dirty = true;
+    },
     setEnabled(value: boolean) {
       enabled = value; keys.clear(); dragging = false;
       if (!enabled && ownsLock()) document.exitPointerLock();
     },
-    reset() {for (const list of Object.values(histories)) list.length = 0; latest = {}; reset();},
+    reset() {
+      for (const list of Object.values(histories)) list.length = 0;
+      latest = {};
+      baseY = 1.55;
+      applySceneSpawn('floor');
+    },
     dispose() {
       cancelAnimationFrame(frame); if (ownsLock()) document.exitPointerLock();
       controller.abort(); resizeObserver.disconnect();

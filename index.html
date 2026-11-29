@@ -19,6 +19,12 @@
   </header>
 
   <main id="floor">
+    <section class="news-bar" id="news-bar" aria-live="polite" hidden>
+      <span class="news-pill" id="news-tag">小道快訊</span>
+      <p class="news-text" id="news-text">正在連線華爾街八卦中心…</p>
+      <button type="button" class="news-next" id="news-next">換一則 ↻</button>
+    </section>
+
     <div class="page-heading">
       <div><div class="eyebrow"><span class="accent-line"></span> TRADING FLOOR</div><h1>交易大廳</h1></div>
       <div class="heading-actions"><button id="mode" class="subtle mode-pill"><i class="status-dot amber"></i><span id="mode-label">真實收盤行情</span><span class="chevron">⌄</span></button><button id="finish" class="outline">結束本輪 <span aria-hidden="true">↗</span></button></div>
@@ -29,13 +35,41 @@
         <div class="scene-view">
           <div id="room"></div>
           <div class="scene-shadow"></div>
-          <div class="scene-top"><div class="scene-chip"><i class="status-dot"></i> <span>ROOM CAM</span></div><span class="scene-location">NEW YORK, NY</span></div>
+          <div class="panic-overlay" id="panic-overlay" hidden></div>
+          <div class="floating-fx" id="floating-fx" aria-hidden="true"></div>
+          <div class="scene-top">
+            <div class="scene-top-left">
+              <div class="scene-chip"><i class="status-dot"></i> <span>ROOM CAM</span></div>
+              <button type="button" class="mute-btn" id="mute-btn" aria-label="切換音效">🔊 音效</button>
+              <div class="buff-chips" id="buff-chips"></div>
+            </div>
+            <span class="scene-location" id="scene-location">NEW YORK, NY · 42F</span>
+          </div>
           <div class="frame-corner tl"></div><div class="frame-corner tr"></div><div class="frame-corner bl"></div><div class="frame-corner br"></div>
           <span class="crosshair" id="crosshair" hidden>+</span>
-          <div class="scene-caption"><div><div class="scene-kicker">FIRST-PERSON VIEW</div><h2>紐約交易室</h2></div><button class="enter" id="enter"><kbd>E</kbd> 使用交易終端 <span aria-hidden="true">↗</span></button></div>
+          <div class="scene-caption">
+            <div class="scene-title-block">
+              <div class="scene-kicker" id="scene-kicker">FIRST-PERSON VIEW</div>
+              <h2 id="scene-title">紐約交易室</h2>
+              <p class="npc-whisper" id="npc-whisper" hidden></p>
+            </div>
+            <div class="scene-actions">
+              <button type="button" class="quick-terminal" id="quick-terminal" hidden>交易終端</button>
+              <button class="enter" id="enter"><kbd>E</kbd> <span id="enter-label">使用交易終端</span> <span aria-hidden="true">↗</span></button>
+            </div>
+          </div>
           <div class="fallback" id="fallback" hidden>此瀏覽器無法顯示 3D 場景。仍可使用下方交易終端。</div>
         </div>
-        <div class="control-strip"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動</span><span><i class="mouse-icon"></i> 滑鼠環視</span><span><kbd>ESC</kbd> 釋放游標</span></div>
+        <div class="control-strip">
+          <div class="control-hints"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動</span><span><i class="mouse-icon"></i> 滑鼠環視</span><span><kbd>E</kbd> 互動</span><span><kbd>ESC</kbd> 釋放游標</span></div>
+          <div class="gag-strip">
+            <button type="button" class="gag-btn" id="btn-woodfish" title="敲電子木魚積功德">🪵 敲木魚</button>
+            <button type="button" class="gag-btn" id="btn-coffee" title="狂乾濃縮咖啡">☕ 喝咖啡</button>
+            <button type="button" class="gag-btn" id="btn-coin" title="擲命運硬幣決定買賣">🪙 擲硬幣</button>
+            <button type="button" class="gag-btn danger" id="btn-panic" title="掀蓋／拍下 PANIC 一鍵清倉">🚨 PANIC</button>
+            <button type="button" class="gag-btn" id="btn-scene" title="切換樓層場景">🌬️ 去天台</button>
+          </div>
+        </div>
       </section>
       <aside class="watch panel">
         <div class="panel-head"><div class="eyebrow">MARKET WATCH</div><span class="small-indicator"><i></i><i></i><i></i><i></i></span></div>
