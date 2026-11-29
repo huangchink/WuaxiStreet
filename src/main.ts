@@ -16,6 +16,29 @@ const clock = (time: number) => marketClock.format(time) + ' ET';
 const signed = (value: number) => (value < 0 ? '−' : '+') + usd.format(Math.abs(value));
 const percent = (change: number) => (change < 0 ? '−' : '+') + Math.abs(change).toFixed(2) + '%';
 const money = (value?: number) => value === undefined ? '—' : usd.format(value);
+const closeBase = import.meta.env.VITE_LIVE_BASE_URL?.trim();
+async function refreshClosingPrices() {
+  if (!closeBase || document.hidden) return;
+  try {
+    const response = await fetch(closeBase.replace(/\/$/, '') + '/api/closes', {cache:'no-store', signal:AbortSignal.timeout(8000)});
+    if (!response.ok) return;
+    const data = await response.json();
+    const date = get<HTMLTimeElement>('close-date');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(data.date) || data.date < date.dateTime ||
+        !SYMBOLS.every(s => Number.isFinite(data.prices?.[s]) && data.prices[s] > 0)) return;
+    for (const symbol of SYMBOLS) get('close-'+symbol).textContent = money(data.prices[symbol]);
+    date.dateTime = data.date; date.textContent = data.date + ' 美東';
+    get('close-status').textContent = '正常時段收盤';
+    const link = get<HTMLAnchorElement>('close-source');
+    link.href = 'https://massive.com/docs/rest/stocks/aggregates/daily-ticker-summary';
+    link.textContent = 'Massive ↗';
+  } catch { /* Keep the last verified date and all three prices together. */ }
+}
+if (closeBase) {
+  void refreshClosingPrices();
+  window.setInterval(refreshClosingPrices, 15 * 60000);
+  document.addEventListener('visibilitychange', refreshClosingPrices);
+}
 const orderNames = { filled: '已成交', pending: '等待成交', rejected: '已退單', cancelled: '已取消' };
 const orderSide = (side: Side) => side === 'buy' ? '買入' : '賣出';
 const node = (tag: string, value: string, cls?: string) => {

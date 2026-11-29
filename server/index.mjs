@@ -4,24 +4,30 @@ import { pathToFileURL } from 'node:url';
 import { WebSocketServer, WebSocket as Socket } from 'ws';
 import { SYMBOLS, TradingEngine } from '../src/engine.ts';
 import { Market, startMassive } from './market.mjs';
+import { closingReader } from './closes.mjs';
 
 const sessionLifetime = 30 * 60000;
 const defaultOrigins = 'http://localhost:5173,http://127.0.0.1:5173';
 const marketState = status => status.market === 'closed' ? 'closed'
   : status.market === 'open' && status.connection === 'online' ? 'open' : 'disconnected';
 
-export function createService({ market, origins = defaultOrigins, now = Date.now, maxSessions = 64 }) {
+export function createService({ market, readCloses, origins = defaultOrigins, now = Date.now, maxSessions = 64 }) {
   const allowed = new Set(origins.split(',').map(origin => origin.trim()).filter(Boolean));
   const sessions = new Map();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 2048, perMessageDeflate: false });
-  const http = createServer((request, response) => {
+  const http = createServer(async (request, response) => {
     const origin = request.headers.origin;
     response.setHeader('Cache-Control', 'no-store');
     if (origin && !allowed.has(origin)) { response.writeHead(403).end(); return; }
     if (origin) response.setHeader('Access-Control-Allow-Origin', origin);
     response.setHeader('Vary', 'Origin');
-    if (request.url !== '/api/status') { response.writeHead(404).end(); return; }
+    if (!['/api/status','/api/closes'].includes(request.url)) { response.writeHead(404).end(); return; }
     if (request.method !== 'GET') { response.writeHead(405, { Allow: 'GET' }).end(); return; }
+    if (request.url === '/api/closes') {
+      const result = await readCloses?.();
+      response.writeHead(result ? 200 : 503, {'Content-Type':'application/json'});
+      response.end(JSON.stringify(result ?? {available:false})); return;
+    }
     response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     response.end(JSON.stringify(market.status(now())));
   });
@@ -172,7 +178,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const source = process.env.MASSIVE_PUBLIC_SOURCE?.trim();
   const licensed = Boolean(key && source && process.env.MARKET_DATA_PUBLIC_DISPLAY === 'licensed');
   const market = new Market({ licensed, source: licensed ? source : '' });
-  const service = createService({ market, origins: process.env.CLIENT_ORIGINS ?? defaultOrigins });
+  const readCloses = key && process.env.MARKET_EOD_PUBLIC_DISPLAY === 'licensed' ? closingReader(key) : undefined;
+  const service = createService({ market, readCloses, origins: process.env.CLIENT_ORIGINS ?? defaultOrigins });
   const stopFeed = startMassive(market, key);
   const port = Number(process.env.PORT ?? 8787);
   service.http.listen(port, process.env.HOST ?? '127.0.0.1', () => console.log(`Night Desk market service on port ${port}`));

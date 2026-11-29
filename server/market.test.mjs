@@ -170,3 +170,20 @@ test('holdings revalue while detached; after-hours reconnection and cold account
   assert.equal(fresh.account.quotes.AAPL.price, 103);
   assert.equal(fresh.account.equity, 10000);
 });
+import { closingReader } from './closes.mjs';
+
+test('daily closes use one completed session across a holiday, exclude after-hours and cache requests', async () => {
+  let calls = 0;
+  const read = closingReader('fixture', async url => {
+    calls++;
+    const [symbol,date] = new URL(url).pathname.split('/').slice(-2);
+    if (date === '2026-11-27') return {status:404};
+    if (date === '2026-11-26') return {status:404};
+    return {ok:true, json:async()=>({status:'OK',symbol,from:date,close:123,afterHours:456})};
+  }, () => Date.parse('2026-11-30T15:00:00Z'));
+  const [a,b] = await Promise.all([read(),read()]);
+  assert.deepEqual(a,{date:'2026-11-25',prices:{AAPL:123,MSFT:123,NVDA:123}});
+  assert.deepEqual(b,a);
+  await read();
+  assert.equal(calls,9);
+});
