@@ -187,3 +187,18 @@ test('daily closes use one completed session across a holiday, exclude after-hou
   await read();
   assert.equal(calls,9);
 });
+
+test('GET /api/quotes exposes quoteReader payload with CORS check', async t => {
+  const service = createService({
+    market: new Market(),
+    origins: origin,
+    readQuotes: async () => ({ available: true, session: { session: 'pre', tradable: true }, quotes: {} }),
+  });
+  const url = await listen(service);
+  t.after(() => service.close());
+  const res = await fetch(url + '/api/quotes', { headers: { Origin: origin } });
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.available, true);
+  assert.equal(body.session.session, 'pre');
+});

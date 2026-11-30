@@ -75,7 +75,9 @@ export interface DynamicWorldHandles {
   yachtKevin: NpcRig;
   floorAuntie: NpcRig;
   parkAuntie: NpcRig;
+  taipeiAuntie: NpcRig;
   ahzhe: NpcRig;
+  taipeiAhzhe: NpcRig;
   kai: NpcRig;
   senpai: NpcRig;
   woodfishMallet: THREE.Group;
@@ -87,11 +89,15 @@ export interface DynamicWorldHandles {
   marqueeMap: THREE.CanvasTexture;
   rooftopSignCanvas: HTMLCanvasElement;
   rooftopSignMap: THREE.CanvasTexture;
+  elevatorSignCanvas: HTMLCanvasElement;
+  elevatorSignMap: THREE.CanvasTexture;
   hrDeskBox: THREE.Group;
   rooftopFan: THREE.Group;
   champagneGroup: THREE.Group;
+  clawHead: THREE.Group;
   updateMarquee: (text: string, alarm: boolean) => void;
   updateRooftopSign: (unlocked: boolean) => void;
+  updateElevatorSign: (holidayOpen: boolean) => void;
   updateNpcBubble: (rig: NpcRig, state: NpcState) => void;
 }
 
@@ -316,11 +322,12 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
   const groups: Record<SceneId, THREE.Group> = {
     floor: new THREE.Group(),
     rooftop: new THREE.Group(),
+    taipei: new THREE.Group(),
     yacht: new THREE.Group(),
     park: new THREE.Group(),
   };
   groups.floor.name = 'scene-floor';
-  for (const id of ['floor', 'rooftop', 'yacht', 'park'] as const) {
+  for (const id of ['floor', 'rooftop', 'taipei', 'yacht', 'park'] as const) {
     groups[id].visible = id === 'floor';
     scene.add(groups[id]);
   }
@@ -674,28 +681,55 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     radius: 2.3,
   });
 
-  // Back Escape Door to Rooftop (x = 0, z = 7.66)
-  kit.box(0, 1.24, 7.65, 1.32, 2.48, 0.12, iron, 0, 0, 0, floor);
-  kit.box(0, 1.2, 7.61, 1.14, 2.34, 0.08, kit.material(0x4f5a61, 0.5, 0.4), 0, 0, 0, floor);
-  kit.box(-0.44, 1.16, 7.54, 0.16, 0.04, 0.06, paleIron, 0, 0, 0, floor);
+  // Back Escape Door to Rooftop (left: x = -1.35, z = 7.66)
+  kit.box(-1.35, 1.24, 7.65, 1.32, 2.48, 0.12, iron, 0, 0, 0, floor);
+  kit.box(-1.35, 1.2, 7.61, 1.14, 2.34, 0.08, kit.material(0x4f5a61, 0.5, 0.4), 0, 0, 0, floor);
+  kit.box(-1.79, 1.16, 7.54, 0.16, 0.04, 0.06, paleIron, 0, 0, 0, floor);
   const rooftopSignCanvas = kit.canvasOf(512, 112);
   const rooftopSignMap = kit.texture(rooftopSignCanvas);
   kit.mesh(
     new THREE.PlaneGeometry(1.48, 0.32),
     kit.keep(new THREE.MeshBasicMaterial({ map: rooftopSignMap, side: THREE.DoubleSide })),
-    0,
+    -1.35,
     2.78,
     7.62,
     floor,
   ).rotation.y = Math.PI;
   spots.push({
     id: 'rooftop-door',
-    label: '推開天台逃生門吹風冷靜',
+    label: '推開 43F 信義天台逃生門吹風',
     scene: 'floor',
-    x: 0,
+    x: -1.35,
     y: 1.35,
     z: 7.5,
     radius: 2.45,
+  });
+
+  // Back Elevator to Taipei Street (right: x = 1.45, z = 7.66)
+  kit.box(1.45, 1.26, 7.65, 1.65, 2.52, 0.12, iron, 0, 0, 0, floor);
+  kit.box(1.06, 1.2, 7.6, 0.7, 2.36, 0.07, kit.material(0x8c979e, 0.35, 0.65), 0, 0, 0, floor);
+  kit.box(1.84, 1.2, 7.6, 0.7, 2.36, 0.07, kit.material(0x8c979e, 0.35, 0.65), 0, 0, 0, floor);
+  kit.box(1.45, 1.2, 7.58, 0.03, 2.36, 0.08, black, 0, 0, 0, floor);
+  kit.box(2.38, 1.18, 7.59, 0.14, 0.24, 0.05, shell, 0, 0, 0, floor);
+  kit.box(2.38, 1.21, 7.56, 0.04, 0.04, 0.02, teal, 0, 0, 0, floor);
+  const elevatorSignCanvas = kit.canvasOf(512, 112);
+  const elevatorSignMap = kit.texture(elevatorSignCanvas);
+  kit.mesh(
+    new THREE.PlaneGeometry(1.64, 0.34),
+    kit.keep(new THREE.MeshBasicMaterial({ map: elevatorSignMap, side: THREE.DoubleSide })),
+    1.45,
+    2.78,
+    7.62,
+    floor,
+  ).rotation.y = Math.PI;
+  spots.push({
+    id: 'taipei-door',
+    label: '搭電梯下樓逛台北街頭（休市放假專用）',
+    scene: 'floor',
+    x: 1.45,
+    y: 1.35,
+    z: 7.5,
+    radius: 2.55,
   });
 
   // Floor NPCs
@@ -806,7 +840,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
   }
   // Neon reminder billboard
   const neonCanvas = kit.canvasOf(768, 220);
-  paintSignCanvas(neonCanvas, '想想你的房貸 · 深呼吸', '回座位繼續凹單吧（冷靜專用區）', '#88ecc9', '#0e1722');
+  paintSignCanvas(neonCanvas, '想想你的台北房貸 · 深呼吸', '回信義區座位繼續凹單吧（43F 冷靜專用區）', '#88ecc9', '#0e1722');
   kit.box(-2.4, 2.05, -4.92, 3.2, 1.0, 0.14, black, 0, 0, 0, rooftop);
   kit.mesh(
     new THREE.PlaneGeometry(3.0, 0.86),
@@ -886,6 +920,228 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     y: 1.35,
     z: 5.05,
     radius: 2.5,
+  });
+
+  // =========================================================================
+  // 2B. TAIPEI XINYI STREET & NIGHT MARKET SCENE (Holiday Outing!)
+  // =========================================================================
+  const taipei = groups.taipei;
+  const taipeiSkyF = kit.mesh(new THREE.PlaneGeometry(89, 24, 18, 3), kit.skyWallMat, 0, 6.2, -33, taipei);
+  taipeiSkyF.rotation.y = 0;
+  const taipeiSkyL = kit.mesh(new THREE.PlaneGeometry(90, 24, 18, 3), kit.skyWallMat, -34, 6.2, -2, taipei);
+  taipeiSkyL.rotation.y = Math.PI / 2;
+  const taipeiSkyR = kit.mesh(new THREE.PlaneGeometry(90, 24, 18, 3), kit.skyWallMat, 34, 6.2, -2, taipei);
+  taipeiSkyR.rotation.y = -Math.PI / 2;
+
+  kit.box(0, -0.14, 0, 24, 0.24, 24, kit.material(0x282d33, 0.96), 0, 0, 0, taipei);
+  kit.box(0, 0.01, 0, 4.9, 0.04, 13.0, kit.material(0x32373e, 0.94), 0, 0, 0, taipei);
+  const yellowLine = kit.unlit(0xe7be5b);
+  for (let lz = -5.2; lz <= 4.6; lz += 1.6) {
+    kit.box(0, 0.033, lz, 0.12, 0.01, 0.8, yellowLine, 0, 0, 0, taipei);
+  }
+  const sidewalkMat = kit.material(0x5d5750, 0.9);
+  kit.box(-4.65, 0.04, 0, 4.4, 0.1, 13.0, sidewalkMat, 0, 0, 0, taipei);
+  kit.box(4.65, 0.04, 0, 4.4, 0.1, 13.0, sidewalkMat, 0, 0, 0, taipei);
+  kit.box(-6.45, 2.1, 0, 0.4, 4.2, 13.0, darkWall, 0, 0, 0, taipei);
+  kit.box(6.45, 2.1, 0, 0.4, 4.2, 13.0, darkWall, 0, 0, 0, taipei);
+  kit.box(-5.25, 3.6, 0, 2.4, 0.18, 13.0, concrete, 0, 0, 0, taipei);
+  kit.box(5.25, 3.6, 0, 2.4, 0.18, 13.0, concrete, 0, 0, 0, taipei);
+
+  // Iconic 3D Distant Taipei 101 Landmark towering beyond the street (1.4, 0, -24)
+  const t101Mat = kit.material(0x385f70, 0.42, 0.38);
+  const t101Trim = kit.unlit(0x88e0cb);
+  kit.box(1.4, 2.2, -24, 3.8, 4.4, 3.8, t101Mat, 0, 0, 0, taipei);
+  for (let tier = 0; tier < 8; tier++) {
+    const ty = 5.2 + tier * 1.95;
+    const w = 3.2 - tier * 0.06;
+    kit.box(1.4, ty, -24, w, 1.75, w, t101Mat, 0, 0, 0, taipei);
+    kit.box(1.4, ty + 0.85, -24, w + 0.16, 0.1, w + 0.16, t101Trim, 0, 0, 0, taipei);
+  }
+  kit.box(1.4, 20.6, -24, 1.6, 1.4, 1.6, t101Mat, 0, 0, 0, taipei);
+  kit.rod(1.4, 21.3, -24, 1.4, 25.5, -24, 0.14, paleIron, taipei);
+  kit.box(1.4, 25.6, -24, 0.25, 0.25, 0.25, kit.unlit(0xff5b57), 0, 0, 0, taipei);
+  kit.box(-9.2, 7.5, -21, 5.2, 15, 4.4, kit.material(0x2a3b4e, 0.55), 0, 0, 0, taipei);
+  kit.box(10.5, 6.2, -20, 4.6, 12.4, 4.2, kit.material(0x314054, 0.55), 0, 0, 0, taipei);
+
+  // Attraction 1: Boba Tea Stand (-4.4, 0, 0.8)
+  kit.box(-4.75, 0.5, 0.8, 1.2, 1.0, 2.2, kit.material(0x3f6b58, 0.65), 0, 0, 0, taipei);
+  kit.box(-4.75, 1.04, 0.8, 1.32, 0.08, 2.3, walnut, 0, 0, 0, taipei);
+  kit.mesh(new THREE.CylinderGeometry(0.08, 0.06, 0.24, 12), kit.material(0xf0cb92, 0.4), -4.38, 1.2, 0.55, taipei);
+  kit.mesh(new THREE.CylinderGeometry(0.08, 0.06, 0.24, 12), kit.material(0xf0cb92, 0.4), -4.38, 1.2, 1.05, taipei);
+  const bobaSign = kit.canvasOf(440, 128);
+  paintSignCanvas(bobaSign, '🧋 正宗台灣手搖飲', '全糖珍奶＋大冰奶 $60（續命神器）', '#73d6aa', '#132820');
+  const bobaSignMesh = kit.mesh(
+    new THREE.PlaneGeometry(1.7, 0.48),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(bobaSign), side: THREE.DoubleSide })),
+    -4.25,
+    2.45,
+    0.8,
+    taipei,
+  );
+  bobaSignMesh.rotation.y = Math.PI / 2;
+  spots.push({
+    id: 'boba',
+    label: '🧋 買一杯全糖珍奶大冰奶（喝完爆衝）',
+    scene: 'taipei',
+    x: -4.2,
+    y: 1.25,
+    z: 0.8,
+    radius: 2.6,
+  });
+
+  // Attraction 2: Crispy Fried Chicken Stall (-4.4, 0, -2.8)
+  kit.box(-4.75, 0.5, -2.8, 1.2, 1.0, 2.3, kit.material(0x88352f, 0.7), 0, 0, 0, taipei);
+  kit.box(-4.75, 1.04, -2.8, 1.32, 0.08, 2.4, kit.material(0xb88f64, 0.6), 0, 0, 0, taipei);
+  for (const lz of [-3.5, -2.8, -2.1]) {
+    kit.mesh(new THREE.SphereGeometry(0.18, 12, 10), kit.unlit(0xf25b49), -4.1, 2.7, lz, taipei);
+  }
+  const chickenSign = kit.canvasOf(440, 128);
+  paintSignCanvas(chickenSign, '🐔 豪大脆皮雞排攤', '比臉大雞排 · 要切不要辣！', '#ffa069', '#2b1413');
+  const chickenSignMesh = kit.mesh(
+    new THREE.PlaneGeometry(1.7, 0.48),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(chickenSign), side: THREE.DoubleSide })),
+    -4.25,
+    2.25,
+    -2.8,
+    taipei,
+  );
+  chickenSignMesh.rotation.y = Math.PI / 2;
+  spots.push({
+    id: 'chicken',
+    label: '🐔 買比臉大脆皮雞排（要切小辣）',
+    scene: 'taipei',
+    x: -4.2,
+    y: 1.25,
+    z: -2.8,
+    radius: 2.6,
+  });
+
+  // Attraction 3: Neon Claw Machine Arcade (4.4, 0, -2.2)
+  for (const cz of [-3.0, -1.6]) {
+    kit.box(4.85, 0.52, cz, 0.95, 1.04, 0.95, kit.material(0xd2558d, 0.45), 0, 0, 0, taipei);
+    kit.box(4.85, 1.98, cz, 0.95, 0.34, 0.95, kit.material(0x49c2df, 0.4), 0, 0, 0, taipei);
+    kit.box(5.25, 1.42, cz, 0.14, 0.84, 0.92, shell, 0, 0, 0, taipei);
+    kit.box(4.42, 1.42, cz, 0.08, 0.84, 0.08, paleIron, 0, 0, 0, taipei);
+  }
+  kit.mesh(new THREE.SphereGeometry(0.16, 10, 8), brass, 4.82, 1.18, -3.0, taipei);
+  kit.box(4.82, 1.18, -1.6, 0.22, 0.28, 0.22, kit.material(0x2f874f, 0.6), 0, 0, 0, taipei);
+  const clawHead = new THREE.Group();
+  clawHead.position.set(4.82, 1.72, -2.3);
+  taipei.add(clawHead);
+  kit.rod(0, 0.15, 0, 0, -0.22, 0, 0.015, paleIron, clawHead);
+  kit.box(0, -0.24, 0, 0.16, 0.06, 0.16, brass, 0, 0, 0, clawHead);
+  const clawSign = kit.canvasOf(440, 128);
+  paintSignCanvas(clawSign, '🕹️ 10元保夾娃娃屋', '夾到金牛或綠乖乖就能財富自由', '#ff85d0', '#1d1024');
+  const clawSignMesh = kit.mesh(
+    new THREE.PlaneGeometry(1.75, 0.48),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(clawSign), side: THREE.DoubleSide })),
+    4.25,
+    2.55,
+    -2.3,
+    taipei,
+  );
+  clawSignMesh.rotation.y = -Math.PI / 2;
+  spots.push({
+    id: 'claw',
+    label: '🕹️ 投十塊玩霓虹保夾娃娃機',
+    scene: 'taipei',
+    x: 4.2,
+    y: 1.25,
+    z: -2.2,
+    radius: 2.6,
+  });
+
+  // Attraction 4: Parked Taiwan Scooters & YouBike (4.3, 0, 1.8)
+  for (const sz of [1.2, 2.3]) {
+    kit.box(4.4, 0.48, sz, 1.25, 0.42, 0.46, kit.material(sz < 1.8 ? 0x2d69a8 : 0xd85349, 0.45), 0.1, 0, 0, taipei);
+    kit.box(3.95, 0.85, sz, 0.16, 0.5, 0.36, shell, 0.1, 0, 0, taipei);
+    kit.box(3.88, 1.0, sz, 0.1, 0.14, 0.14, warmWhite, 0.1, 0, 0, taipei);
+  }
+  const scooterSign = kit.canvasOf(440, 112);
+  paintSignCanvas(scooterSign, '🛵 YouBike ＆ 機車停靠區', '台北通勤神車・按喇叭催落！', '#f5cf66', '#211d11');
+  const scSignMesh = kit.mesh(
+    new THREE.PlaneGeometry(1.55, 0.4),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(scooterSign), side: THREE.DoubleSide })),
+    4.25,
+    2.1,
+    1.75,
+    taipei,
+  );
+  scSignMesh.rotation.y = -Math.PI / 2;
+  spots.push({
+    id: 'scooter',
+    label: '🛵 騎 YouBike ＆ 按台灣機車喇叭',
+    scene: 'taipei',
+    x: 4.1,
+    y: 1.0,
+    z: 1.75,
+    radius: 2.6,
+  });
+
+  // Taipei Holiday Street NPCs
+  const taipeiAuntie = createNpcRig(kit, taipei, 'auntie', {
+    shirt: 0xb97a82,
+    pants: 0x2c343d,
+    skin: 0xe3b897,
+    hair: 0x453e3d,
+    apron: true,
+  });
+  taipeiAuntie.root.position.set(-2.7, 0, -2.4);
+  taipeiAuntie.root.rotation.y = 0.5;
+  spots.push({
+    id: 'npc-auntie',
+    label: '跟放假逛夜市的掃地阿姨打招呼',
+    scene: 'taipei',
+    x: -2.7,
+    y: 1.45,
+    z: -2.4,
+    radius: 2.6,
+    anchor: taipeiAuntie.root,
+    yOffset: 1.45,
+  });
+
+  const taipeiAhzhe = createNpcRig(kit, taipei, 'ahzhe', {
+    shirt: 0x5c7260,
+    pants: 0x2c3438,
+    skin: 0xebc6a8,
+    hair: 0x222024,
+  });
+  taipeiAhzhe.root.position.set(2.8, 0, -2.2);
+  taipeiAhzhe.root.rotation.y = -0.6;
+  spots.push({
+    id: 'npc-ahzhe',
+    label: '看阿哲被保夾娃娃機收割',
+    scene: 'taipei',
+    x: 2.8,
+    y: 1.45,
+    z: -2.2,
+    radius: 2.6,
+    anchor: taipeiAhzhe.root,
+    yOffset: 1.45,
+  });
+
+  // Office Tower Lobby Return Elevator (0, 0, 5.75)
+  kit.box(0, 1.5, 5.85, 2.4, 3.0, 0.3, iron, 0, 0, 0, taipei);
+  kit.box(-0.48, 1.35, 5.68, 0.82, 2.5, 0.08, kit.material(0x88959d, 0.35, 0.6), 0, 0, 0, taipei);
+  kit.box(0.48, 1.35, 5.68, 0.82, 2.5, 0.08, kit.material(0x88959d, 0.35, 0.6), 0, 0, 0, taipei);
+  const taipeiBackSign = kit.canvasOf(460, 112);
+  paintSignCanvas(taipeiBackSign, '🏢 NIGHTDESK 台北信義總部', '按 E 搭電梯回 42F 交易大廳', '#ffa069');
+  kit.mesh(
+    new THREE.PlaneGeometry(1.85, 0.42),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(taipeiBackSign), side: THREE.DoubleSide })),
+    0,
+    2.55,
+    5.62,
+    taipei,
+  ).rotation.y = Math.PI;
+  spots.push({
+    id: 'floor-door',
+    label: '搭電梯回 42F 台北信義交易室',
+    scene: 'taipei',
+    x: 0,
+    y: 1.4,
+    z: 5.55,
+    radius: 2.6,
   });
 
   // =========================================================================
@@ -993,7 +1249,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
   kit.box(1.1, 0.55, -1.5, 1.55, 1.1, 1.28, boxMat, -0.1, 0, 0, park);
   kit.box(1.1, 1.13, -1.5, 1.62, 0.06, 1.34, kit.material(0xb88f64, 0.92), -0.1, 0, 0, park);
   const boxSign = kit.canvasOf(440, 144);
-  paintSignCanvas(boxSign, '前華爾街操盤手雅房', '雙層防風瓦楞紙・含淚出租 $0/月', '#fc948a', '#352417');
+  paintSignCanvas(boxSign, '前信義區操盤手雅房', '大安森林公園第一排・$0/月', '#fc948a', '#352417');
   kit.mesh(
     new THREE.PlaneGeometry(1.22, 0.4),
     kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(boxSign) })),
@@ -1033,8 +1289,8 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     yOffset: 1.45,
   });
 
-  const subwaySign = kit.canvasOf(420, 112);
-  paintSignCanvas(subwaySign, '↑ 地鐵站：回交易大廳東山再起', '重新開始下一輪翻身', '#73d6aa');
+  const subwaySign = kit.canvasOf(440, 112);
+  paintSignCanvas(subwaySign, '↑ 捷運大安森林公園站：回交易室', '重新開始下一輪翻身', '#73d6aa');
   kit.box(0, 1.1, 4.15, 0.12, 2.2, 0.12, paleIron, 0, 0, 0, park);
   kit.mesh(
     new THREE.PlaneGeometry(1.6, 0.42),
@@ -1046,7 +1302,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
   ).rotation.y = Math.PI;
   spots.push({
     id: 'floor-door',
-    label: '搭地鐵回交易大廳東山再起',
+    label: '搭捷運回 42F 交易室東山再起',
     scene: 'park',
     x: 0,
     y: 1.35,
@@ -1064,7 +1320,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     lastMarqueeKey = key;
     paintSignCanvas(
       marqueeCanvas,
-      alarm ? '🚨 EMERGENCY PANIC ALARM 🚨' : 'NIGHTDESK RUMOR WIRE // 華爾街小道消息',
+      alarm ? '🚨 EMERGENCY PANIC ALARM 🚨' : 'NIGHTDESK TAIPEI // 台北信義 42F 美股桌',
       text,
       alarm ? '#ff5f57' : '#ffa069',
       alarm ? '#290d0e' : '#0b141b',
@@ -1078,12 +1334,26 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     lastRooftopState = unlocked;
     paintSignCanvas(
       rooftopSignCanvas,
-      unlocked ? '🟢 VIP 冷靜天台已自動解鎖' : '🌬️ 員工天台逃生門',
-      unlocked ? '虧損專用福利：出去吹風看夜景' : '賺錢也想吹風？當心被記薪水小偷',
+      unlocked ? '🟢 43F VIP 冷靜天台已解鎖' : '🌬️ 43F 信義天台逃生門',
+      unlocked ? '虧損專用福利：出去看 101 吹風' : '賺錢也想吹風？當心被記薪水小偷',
       unlocked ? '#73d6aa' : '#80becf',
       '#101920',
     );
     rooftopSignMap.needsUpdate = true;
+  }
+
+  let lastElevatorState: boolean | undefined;
+  function updateElevatorSign(holidayOpen: boolean): void {
+    if (holidayOpen === lastElevatorState) return;
+    lastElevatorState = holidayOpen;
+    paintSignCanvas(
+      elevatorSignCanvas,
+      holidayOpen ? '🟢 休市放假中 · 1F 台北街頭電梯' : '🔒 交易時段門禁中 · 1F 外出電梯',
+      holidayOpen ? '按 E 離開大樓喝珍奶逛夜市！' : '開盤期間留守操盤（放假才能外出遊玩）',
+      holidayOpen ? '#73d6aa' : '#ffa069',
+      '#101820',
+    );
+    elevatorSignMap.needsUpdate = true;
   }
 
   function updateNpcBubble(rig: NpcRig, state: NpcState): void {
@@ -1097,8 +1367,9 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     rig.bubbleMap.needsUpdate = true;
   }
 
-  updateMarquee('按 E 使用桌邊終端、敲木魚、擲硬幣或拜金牛！', false);
+  updateMarquee('按 E 使用終端、敲木魚、擲硬幣或逛台北！', false);
   updateRooftopSign(false);
+  updateElevatorSign(false);
 
   return {
     groups,
@@ -1114,7 +1385,9 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     yachtKevin,
     floorAuntie,
     parkAuntie,
+    taipeiAuntie,
     ahzhe,
+    taipeiAhzhe,
     kai,
     senpai,
     woodfishMallet,
@@ -1126,11 +1399,15 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     marqueeMap,
     rooftopSignCanvas,
     rooftopSignMap,
+    elevatorSignCanvas,
+    elevatorSignMap,
     hrDeskBox,
     rooftopFan,
     champagneGroup,
+    clawHead,
     updateMarquee,
     updateRooftopSign,
+    updateElevatorSign,
     updateNpcBubble,
   };
 }

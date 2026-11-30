@@ -25,6 +25,7 @@ export interface ComedyRoomState {
   panicAlarmUntil: number;
   caffeineLevel: number;
   pnl: number;
+  holidayOpen: boolean;
   reducedMotion: boolean;
 }
 
@@ -93,33 +94,117 @@ function cityPainting() {
       x += width + 1 + random() * 11;
     }
   }
-  function landmark(x: number, top: number, w: number, artDeco: boolean) {
-    const cx = x + w / 2;
-    g.fillStyle = '#303b51';
-    const tiers = artDeco ? [[0, 135, 1], [.1, 74, .8], [.22, 40, .56], [.32, 21, .36], [.41, 4, .18]] :
-      [[0, 48, 1], [.10, 23, .83], [.18, 14, .65], [.23, 4, .53]];
-    for (const [inset, dy, scale] of tiers) {
-      g.fillStyle = '#334157';
-      g.fillRect(x + w * inset, top + dy, w * scale, 1000 - top - dy);
-      g.fillStyle = 'rgba(8,23,41,.43)';
-      g.fillRect(x + w * (inset + scale * .71), top + dy, w * scale * .29, 1000 - top - dy);
-      g.fillStyle = artDeco ? '#dfbd99' : '#8eaebd';
-      g.fillRect(x + w * inset, top + dy, w * scale * .72, 1.8);
-      for (let yy = top + dy + 5; yy < 960; yy += 7) {
-        for (let xx = x + w * inset + 3; xx < x + w * (inset + scale) - 3; xx += 6) {
-          g.fillStyle = random() < .32 ? 'rgba(239,204,144,.8)' : 'rgba(133,165,181,.31)';
-          g.fillRect(xx, yy, 2.6, 2.1);
+  // Elephant Mountain ridge silhouette behind Xinyi District
+  g.fillStyle = '#223346';
+  g.beginPath();
+  g.moveTo(0, 910);
+  g.quadraticCurveTo(520, 740, 1080, 825);
+  g.quadraticCurveTo(1750, 725, 2320, 810);
+  g.quadraticCurveTo(2800, 745, 3200, 880);
+  g.lineTo(3200, 1000);
+  g.lineTo(0, 1000);
+  g.closePath();
+  g.fill();
+
+  function taipei101(cx: number, baseBottom = 1000) {
+    // Base pedestal
+    g.fillStyle = '#2d4757';
+    g.fillRect(cx - 42, baseBottom - 160, 84, 160);
+    g.fillStyle = 'rgba(10, 26, 40, 0.35)';
+    g.fillRect(cx + 12, baseBottom - 160, 30, 160);
+
+    // 8 stacked inverted-trapezoid bamboo segments
+    let y = baseBottom - 160;
+    const segH = 44;
+    for (let i = 0; i < 8; i++) {
+      const botW = 62 - i * 1.1;
+      const topW = 74 - i * 1.1;
+      const yTop = y - segH;
+      g.fillStyle = '#36606f';
+      g.beginPath();
+      g.moveTo(cx - botW / 2, y);
+      g.lineTo(cx - topW / 2, yTop);
+      g.lineTo(cx + topW / 2, yTop);
+      g.lineTo(cx + botW / 2, y);
+      g.closePath();
+      g.fill();
+
+      // Shaded right edge + glowing teal rim
+      g.fillStyle = 'rgba(9, 25, 38, 0.4)';
+      g.beginPath();
+      g.moveTo(cx + botW * 0.14, y);
+      g.lineTo(cx + topW * 0.14, yTop);
+      g.lineTo(cx + topW / 2, yTop);
+      g.lineTo(cx + botW / 2, y);
+      g.closePath();
+      g.fill();
+
+      g.fillStyle = '#89dfd0';
+      g.fillRect(cx - topW / 2, yTop, topW, 2.2);
+      for (let yy = yTop + 6; yy < y - 4; yy += 6) {
+        for (let xx = cx - botW * 0.38; xx < cx + botW * 0.38; xx += 6) {
+          g.fillStyle = random() < 0.45 ? 'rgba(245, 214, 148, 0.72)' : 'rgba(148, 224, 214, 0.32)';
+          g.fillRect(xx, yy, 3, 2);
+        }
+      }
+      y = yTop;
+    }
+    // Gold coin emblem near the middle tier
+    g.fillStyle = '#f2c879';
+    g.beginPath();
+    g.arc(cx, baseBottom - 360, 6, 0, Math.PI * 2);
+    g.fill();
+
+    // Crown & tall spire with red aviation beacon
+    g.fillStyle = '#3c6876';
+    g.fillRect(cx - 19, y - 34, 38, 34);
+    g.fillRect(cx - 10, y - 54, 20, 20);
+    g.fillStyle = '#a4e8db';
+    g.fillRect(cx - 2.2, y - 134, 4.4, 82);
+    g.fillStyle = '#ff6b63';
+    g.fillRect(cx - 2.5, y - 138, 5, 5);
+  }
+
+  function nanshanPlaza(x: number, top: number, w: number) {
+    g.fillStyle = '#31455c';
+    g.beginPath();
+    g.moveTo(x, 1000);
+    g.lineTo(x + w * 0.12, top);
+    g.lineTo(x + w * 0.88, top + 58);
+    g.lineTo(x + w, 1000);
+    g.closePath();
+    g.fill();
+    g.fillStyle = '#8ec5d6';
+    g.fillRect(x + w * 0.14, top + 6, w * 0.12, 990 - top);
+    for (let yy = top + 28; yy < 960; yy += 8) {
+      for (let xx = x + w * 0.22; xx < x + w * 0.82; xx += 7) {
+        if (random() < 0.38) {
+          g.fillStyle = 'rgba(235, 208, 152, 0.55)';
+          g.fillRect(xx, yy, 2.5, 2);
         }
       }
     }
-    g.fillStyle = '#3a4356';
-    g.fillRect(cx - 1.3, top - 36, 2.6, 42);
-    g.fillStyle = '#ecc3a4'; g.fillRect(cx - 1.25, top - 36, 2.5, 8);
-    g.fillStyle = '#ec8277'; g.fillRect(cx - 1, top - 38, 2, 2);
   }
-  landmark(930, 397, 60, true);
-  landmark(1578, 443, 73, false);
-  landmark(2470, 437, 56, true);
+
+  function xinyiTower(x: number, top: number, w: number) {
+    g.fillStyle = '#303f55';
+    g.fillRect(x, top, w, 1000 - top);
+    g.fillStyle = 'rgba(8, 22, 40, 0.42)';
+    g.fillRect(x + w * 0.7, top, w * 0.3, 1000 - top);
+    g.fillStyle = '#8fc4d2';
+    g.fillRect(x, top, w * 0.72, 2.5);
+    for (let yy = top + 8; yy < 960; yy += 7) {
+      for (let xx = x + 4; xx < x + w - 4; xx += 6) {
+        g.fillStyle = random() < 0.35 ? 'rgba(242, 206, 142, 0.78)' : 'rgba(136, 174, 192, 0.3)';
+        g.fillRect(xx, yy, 2.6, 2);
+      }
+    }
+  }
+
+  xinyiTower(940, 445, 58);
+  nanshanPlaza(1340, 445, 68);
+  taipei101(1570, 1000);
+  xinyiTower(2440, 455, 62);
   return canvas;
 }
 
@@ -167,7 +252,8 @@ function paintDisplay(canvas: HTMLCanvasElement, slot: number, quotes: Record<st
   label('US  /  USD', w - 90, 20, 13, color);
   if (q?.referenceOnly) {
     label(ticker, 26, 112, 64, '#e7f3f2', true);
-    label('$' + q.price.toFixed(2), 24, 230, 92, color, true);
+    label('$' + q.price.toFixed(2), 24, 230, 68, color, true);
+    if (q.history && q.history.length > 1) plot(g, q.history, 350, 78, w - 380, 150, color);
     label((q.marketDate || 'DATE UNAVAILABLE') + '   /   US EASTERN', 26, 293, 25, '#c1d3da');
     g.fillStyle = '#20343f'; g.fillRect(0, h - 48, w, 1);
     label(q.source || 'US EQUITIES', 26, h - 21, 14, color);
@@ -364,6 +450,7 @@ function canvasProjector(surface: HTMLCanvasElement, scene: THREE.Scene, camera:
 const SCENE_BG: Record<SceneId, number> = {
   floor: 0x344661,
   rooftop: 0x162238,
+  taipei: 0x1b2842,
   yacht: 0x4ca0d6,
   park: 0x1b2430,
 };
@@ -371,6 +458,7 @@ const SCENE_BG: Record<SceneId, number> = {
 const SCENE_SPAWN: Record<SceneId, { pos: [number, number, number]; look: [number, number, number] }> = {
   floor: { pos: [.79, 1.55, 1.57], look: [-.24, 1.265, -1.35] },
   rooftop: { pos: [0, 1.55, 3.2], look: [0, 1.55, -4.8] },
+  taipei: { pos: [0, 1.55, 4.1], look: [0, 1.85, -4.5] },
   yacht: { pos: [0, 1.55, 2.4], look: [0, 1.45, -3.5] },
   park: { pos: [-0.3, 1.55, 2.6], look: [0.4, 1.1, -1.5] },
 };
@@ -628,16 +716,18 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       kai: { id: 'kai', name: '量化工程師 爆肝阿凱', role: '模型失控中', mood: 'panic', prop: 'can', line: '' },
       senpai: { id: 'senpai', name: '天台吹風前輩', role: '2021 山頂駐守', mood: 'neutral', prop: 'bento', line: '' },
     },
-    tickerText: '按 E 使用桌邊終端、敲木魚、擲硬幣或拜金牛！',
+    tickerText: '按 E 使用終端、敲木魚、擲硬幣或逛台北！',
     panicArmed: false,
     panicAlarmUntil: 0,
     caffeineLevel: 0,
     pnl: 0,
+    holidayOpen: false,
     reducedMotion: false,
   };
   let woodfishAnimUntil = 0;
   let coinAnimUntil = 0;
   let champagneAnimUntil = 0;
+  let clawAnimUntil = 0;
 
   const keys = new Set<string>();
   const controller = new AbortController();
@@ -696,7 +786,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
 
   function applySceneSpawn(sceneId: SceneId) {
     currentScene = sceneId;
-    for (const id of ['floor', 'rooftop', 'yacht', 'park'] as const) {
+    for (const id of ['floor', 'rooftop', 'taipei', 'yacht', 'park'] as const) {
       world.groups[id].visible = id === sceneId;
     }
     scene.background = new THREE.Color(SCENE_BG[sceneId]);
@@ -785,6 +875,15 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       if (x < -5.55 || x > 5.55 || z < -4.38 || z > 4.85) return false;
       if (x > 2.7 && z > 0.6 && z < 3.0) return false;
       if (Math.hypot(x - 2.3, z + 4.15) <= .48 || Math.hypot(x + 3.8, z + 4.15) <= .48) return false;
+      return true;
+    }
+    if (currentScene === 'taipei') {
+      if (x < -5.85 || x > 5.85 || z < -5.35 || z > 5.25) return false;
+      // Boba & Chicken stands on west sidewalk
+      if (x < -3.7 && z > -4.2 && z < 2.2) return false;
+      // Claw machines & scooters on east sidewalk
+      if (x > 3.6 && z > -3.7 && z < 3.0) return false;
+      if (Math.hypot(x + 2.7, z + 2.4) <= .48 || Math.hypot(x - 2.8, z + 2.2) <= .48) return false;
       return true;
     }
     if (currentScene === 'yacht') {
@@ -888,6 +987,19 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       world.rooftopFan.rotation.y += dt * 4.2;
       faceBillboard(world.senpai);
       moved = true;
+    } else if (currentScene === 'taipei') {
+      world.taipeiAhzhe.leftArm.rotation.x = Math.sin(t * 5.2) * .32;
+      world.taipeiAhzhe.rightArm.rotation.x = -.4 + Math.cos(t * 5.2) * .25;
+      faceBillboard(world.taipeiAuntie);
+      faceBillboard(world.taipeiAhzhe);
+      if (nowMs < clawAnimUntil) {
+        const p = 1 - (clawAnimUntil - nowMs) / 900;
+        world.clawHead.position.y = 1.72 - Math.sin(p * Math.PI) * .36;
+        world.clawHead.position.z = -2.3 + Math.sin(p * Math.PI * 2) * .28;
+      } else {
+        world.clawHead.position.set(4.82, 1.72, -2.3);
+      }
+      moved = true;
     } else if (currentScene === 'yacht') {
       world.yachtKevin.rightArm.rotation.x = -.55 + Math.sin(t * 2.8) * .15;
       faceBillboard(world.yachtKevin);
@@ -940,7 +1052,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       camera.rotation.set(pitch, yaw, 0, 'YXZ');
     }
 
-    const activeFx = time < woodfishAnimUntil || time < coinAnimUntil || time < champagneAnimUntil || Date.now() < comedyState.panicAlarmUntil;
+    const activeFx = time < woodfishAnimUntil || time < coinAnimUntil || time < champagneAnimUntil || time < clawAnimUntil || Date.now() < comedyState.panicAlarmUntil;
     if (renderer && (animated || activeFx)) {
       dirty = true;
     } else if (!renderer && (animated || activeFx) && time - lastSoftDraw > 95) {
@@ -980,12 +1092,15 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       world.updateNpcBubble(world.floorKevin, next.npcStates.kevin);
       world.updateNpcBubble(world.yachtKevin, next.npcStates.kevin);
       world.updateNpcBubble(world.ahzhe, next.npcStates.ahzhe);
+      world.updateNpcBubble(world.taipeiAhzhe, next.npcStates.ahzhe);
       world.updateNpcBubble(world.floorAuntie, next.npcStates.auntie);
       world.updateNpcBubble(world.parkAuntie, next.npcStates.auntie);
+      world.updateNpcBubble(world.taipeiAuntie, next.npcStates.auntie);
       world.updateNpcBubble(world.kai, next.npcStates.kai);
       world.updateNpcBubble(world.senpai, next.npcStates.senpai);
       world.updateMarquee(next.tickerText, Date.now() < next.panicAlarmUntil);
       world.updateRooftopSign(next.pnl < 0);
+      world.updateElevatorSign(next.holidayOpen);
       world.hrDeskBox.visible = next.npcStates.kevin.mood === 'box';
       updateTarget();
       dirty = true;
@@ -993,13 +1108,15 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     setScene(nextScene: SceneId) {
       if (nextScene !== currentScene) applySceneSpawn(nextScene);
     },
-    triggerPropAnim(kind: 'woodfish' | 'coin' | 'panic' | 'champagne') {
+    triggerPropAnim(kind: 'woodfish' | 'coin' | 'panic' | 'champagne' | 'claw') {
       const nowMs = performance.now();
       if (kind === 'woodfish') woodfishAnimUntil = nowMs + 220;
       else if (kind === 'coin') coinAnimUntil = nowMs + 650;
       else if (kind === 'champagne') champagneAnimUntil = nowMs + 700;
+      else if (kind === 'claw') clawAnimUntil = nowMs + 900;
       dirty = true;
     },
+    resize,
     setEnabled(value: boolean) {
       enabled = value; keys.clear(); dragging = false;
       if (!enabled && ownsLock()) document.exitPointerLock();

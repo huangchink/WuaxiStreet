@@ -1,13 +1,15 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import {
-  ComedyDirector,
   createComedyStats,
+  drawClawPrize,
   drawFortune,
   evaluateShiftRoast,
   flipDestinyCoin,
   getNpcReaction,
 } from '../src/comedy.ts'
+import { classifyUsSession } from '../src/sessions.ts'
+import { quoteReader } from '../server/quotes.mjs'
 import type { Snapshot } from '../src/engine.ts'
 
 function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
@@ -31,47 +33,91 @@ function makeSnapshot(overrides: Partial<Snapshot> = {}): Snapshot {
   }
 }
 
-test('ComedyDirector 產生不重複新聞、冥燈阿哲反指標方向與安全價格邊界', () => {
-  const director = new ComedyDirector()
-  const first = director.nextFakeNews(() => 0)
-  const second = director.nextFakeNews(() => 0)
-  assert.notEqual(first.id, second.id)
-  assert.ok(first.headline.length > 5)
+test('classifyUsSession 涵蓋盤中、盤前、盤後、24H 夜盤、週末與美股休市假日', () => {
+  assert.equal(classifyUsSession(Date.parse('2026-11-30T15:30:00Z')).session, 'regular')
+  assert.equal(classifyUsSession(Date.parse('2026-11-30T13:30:00Z')).session, 'pre')
+  assert.equal(classifyUsSession(Date.parse('2026-11-30T22:30:00Z')).session, 'post')
+  assert.equal(classifyUsSession(Date.parse('2026-12-01T06:30:00Z')).session, 'overnight')
+  assert.equal(classifyUsSession(Date.parse('2026-11-30T01:30:00Z')).session, 'overnight')
 
-  // Intern buys (roll < 0.7) -> stock target dips below current level
-  director.reset()
-  const buyCall = director.nextInternCall(() => 0.2)
-  assert.equal(buyCall.action, 'buy')
-  assert.ok(director.getTargetMultiplier(buyCall.symbol) < 1)
+  const friNight = classifyUsSession(Date.parse('2026-11-28T01:30:00Z'))
+  assert.equal(friNight.session, 'closed')
+  assert.equal(friNight.tradable, false)
+  assert.equal(friNight.isHoliday, true)
 
-  // Intern sells (roll >= 0.7) -> stock target rebounds above 1
-  director.reset()
-  const sellCall = director.nextInternCall(() => 0.9)
-  assert.equal(sellCall.action, 'sell')
-  assert.ok(director.getTargetMultiplier(sellCall.symbol) > 1)
+  assert.equal(classifyUsSession(Date.parse('2026-11-28T19:00:00Z')).session, 'closed')
+  assert.equal(classifyUsSession(Date.parse('2026-11-26T15:00:00Z')).session, 'closed') // Thanksgiving
+  assert.equal(classifyUsSession(Date.parse('2026-04-03T14:30:00Z')).session, 'closed') // Good Friday
 
-  // Step modifiers smoothly adjust prices and reset restores 1.0
-  for (let i = 0; i < 6; i++) director.stepModifiers()
-  const ticks = director.applyToTicks([
-    { symbol: 'AAPL', price: 100, time: 5000 },
-    { symbol: 'MSFT', price: 200, time: 5000 },
-    { symbol: 'NVDA', price: 150, time: 5000 },
-  ])
-  for (const tick of ticks) {
-    assert.ok(tick.price >= 72 && tick.price <= 270)
-    assert.equal(Math.round(tick.price * 100) / 100, tick.price)
-  }
-
-  director.reset()
-  assert.equal(director.getMultiplier(sellCall.symbol), 1)
-  assert.equal(director.latestNews, undefined)
-  assert.equal(director.latestInternCall, undefined)
+  // Black Friday early close (13:00 ET)
+  assert.equal(classifyUsSession(Date.parse('2026-11-27T17:30:00Z')).session, 'regular')
+  assert.equal(classifyUsSession(Date.parse('2026-11-27T18:30:00Z')).session, 'post')
 })
 
-test('NPC 會隨帳戶損益與情境切換心情與對話', () => {
+test('quoteReader 依時段選用盤前/夜盤 fulldayPrice 或收盤價，且有快取機制', async () => {
+  let calls = 0
+  let now = Date.parse('2026-11-30T13:30:00Z') // Monday 08:30 ET (pre-market)
+  const reader = quoteReader({
+    clock: () => now,
+    ttlMs: 3500,
+    request: async url => {
+      calls += 1
+      const symbol = new URL(url).pathname.split('/').pop()
+      const base = symbol === 'AAPL' ? 358.54 : symbol === 'MSFT' ? 492.85 : 150.49
+      const fullday = symbol === 'NVDA' ? 147.25 : base + 1.1
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          chart: {
+            result: [{
+              meta: {
+                regularMarketPrice: base,
+                regularMarketTime: Math.floor(Date.parse('2026-11-27T18:00:00Z') / 1000),
+                chartPreviousClose: base - 2,
+                fulldayPrice: fullday,
+              },
+              timestamp: [
+                Math.floor(Date.parse('2026-11-25T20:00:00Z') / 1000),
+                Math.floor(Date.parse('2026-11-27T17:58:00Z') / 1000),
+                Math.floor(Date.parse('2026-11-30T13:28:00Z') / 1000),
+              ],
+              indicators: {
+                quote: [{ close: [base - 2, base, fullday] }],
+              },
+            }],
+          },
+        }),
+      }
+    },
+  })
+
+  const pre = await reader()
+  assert.equal(pre.available, true)
+  assert.equal(pre.session.session, 'pre')
+  assert.equal(pre.quotes.NVDA.price, 147.25)
+  assert.equal(pre.quotes.NVDA.referenceClose, 150.49)
+  assert.equal(pre.closes.at(-1).date, '2026-11-27')
+  assert.equal(calls, 3)
+
+  // Cached hit inside ttlMs should not fetch upstream again
+  now += 1000
+  await reader()
+  assert.equal(calls, 3)
+
+  // Holiday weekend should expose regularMarketPrice and closed session
+  now = Date.parse('2026-12-05T19:00:00Z')
+  const closed = await reader()
+  assert.equal(closed.session.session, 'closed')
+  assert.equal(closed.quotes.NVDA.price, 150.49)
+  assert.equal(calls, 6)
+})
+
+test('NPC 會隨帳戶損益與台北場景切換心情與對話', () => {
   const happyKevin = getNpcReaction('kevin', {
     account: makeSnapshot({ pnl: 120 }),
-    mode: 'practice',
+    mode: 'auto',
+    session: 'regular',
     scene: 'floor',
   })
   assert.equal(happyKevin.mood, 'happy')
@@ -79,7 +125,8 @@ test('NPC 會隨帳戶損益與情境切換心情與對話', () => {
 
   const naggingKevin = getNpcReaction('kevin', {
     account: makeSnapshot({ pnl: -15 }),
-    mode: 'practice',
+    mode: 'auto',
+    session: 'overnight',
     scene: 'floor',
   })
   assert.equal(naggingKevin.mood, 'nagging')
@@ -87,11 +134,28 @@ test('NPC 會隨帳戶損益與情境切換心情與對話', () => {
 
   const boxKevin = getNpcReaction('kevin', {
     account: makeSnapshot({ pnl: -120 }),
-    mode: 'practice',
+    mode: 'auto',
+    session: 'pre',
     scene: 'floor',
   })
   assert.equal(boxKevin.mood, 'box')
   assert.equal(boxKevin.prop, 'box')
+
+  const taipeiAuntie = getNpcReaction('auntie', {
+    account: makeSnapshot(),
+    mode: 'holiday',
+    session: 'closed',
+    scene: 'taipei',
+  })
+  assert.match(taipeiAuntie.line, /雞排|珍奶|收租/)
+
+  const taipeiIntern = getNpcReaction('ahzhe', {
+    account: makeSnapshot(),
+    mode: 'holiday',
+    session: 'closed',
+    scene: 'taipei',
+  })
+  assert.match(taipeiIntern.line, /娃娃機|手遊/)
 
   const brokeAuntie = getNpcReaction('auntie', {
     account: makeSnapshot({
@@ -108,28 +172,14 @@ test('NPC 會隨帳戶損益與情境切換心情與對話', () => {
         },
       ],
     }),
-    mode: 'practice',
+    mode: 'auto',
+    session: 'regular',
     scene: 'floor',
   })
   assert.match(brokeAuntie.line, /沒錢/)
-
-  const lossAuntie = getNpcReaction('auntie', {
-    account: makeSnapshot({ pnl: -30 }),
-    mode: 'practice',
-    scene: 'floor',
-  })
-  assert.match(lossAuntie.line, /茶葉蛋|淚水/)
-
-  const activeIntern = getNpcReaction('ahzhe', {
-    account: makeSnapshot(),
-    mode: 'practice',
-    scene: 'floor',
-    internCall: { symbol: 'NVDA', action: 'buy', speech: '「衝啊 NVDA！」', createdAtStep: 9 },
-  })
-  assert.match(activeIntern.line, /NVDA/)
 })
 
-test('結算稱號評分函式能正確辨識各種玩家流派與結局場景', () => {
+test('結算稱號評分函式能正確辨識各種玩家流派與台北結局場景', () => {
   const baseStats = createComedyStats()
 
   const zeroTrade = evaluateShiftRoast(makeSnapshot({ orders: [], pnl: 0 }), baseStats)
@@ -165,7 +215,7 @@ test('結算稱號評分函式能正確辨識各種玩家流派與結局場景',
     }),
     baseStats,
   )
-  assert.equal(bigLoss.badge, '📦 中央公園紙箱榮譽住戶')
+  assert.equal(bigLoss.badge, '📦 大安森林公園紙箱榮譽住戶')
   assert.equal(bigLoss.recommendedScene, 'park')
 
   const bigWin = evaluateShiftRoast(
@@ -175,12 +225,12 @@ test('結算稱號評分函式能正確辨識各種玩家流派與結局場景',
     }),
     { ...baseStats, woodfishHits: 4, coffees: 2, shredded: 1 },
   )
-  assert.equal(bigWin.badge, '🛥️ 華爾街之狼（吉娃娃分部）')
+  assert.equal(bigWin.badge, '🛥️ 台北夜盤之狼（吉娃娃分部）')
   assert.equal(bigWin.recommendedScene, 'yacht')
   assert.match(bigWin.statsLine, /敲木魚 4 次/)
 })
 
-test('金牛靈籤與命運硬幣在邊界隨機數下表現正確', () => {
+test('金牛靈籤、命運硬幣與夾娃娃機在隨機邊界下運作正常', () => {
   const firstStick = drawFortune(() => 0)
   const lastStick = drawFortune(() => 0.999)
   assert.ok(firstStick.title.length > 0 && firstStick.poem.length > 0)
@@ -189,4 +239,9 @@ test('金牛靈籤與命運硬幣在邊界隨機數下表現正確', () => {
   assert.equal(flipDestinyCoin(() => 0.1), 'heads')
   assert.equal(flipDestinyCoin(() => 0.7), 'tails')
   assert.equal(flipDestinyCoin(() => 0.98), 'edge')
+
+  assert.equal(drawClawPrize(() => 0.05).kind, 'bull')
+  assert.equal(drawClawPrize(() => 0.3).kind, 'kuaikuai')
+  assert.equal(drawClawPrize(() => 0.6).kind, 'air')
+  assert.equal(drawClawPrize(() => 0.95).kind, 'egg')
 })

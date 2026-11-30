@@ -1,12 +1,14 @@
 import { createRoom } from './room';
 import type { RoomTarget } from './room';
-import { TradingEngine, practiceTicks, SYMBOLS, QUOTE_FRESH_MS } from './engine';
+import { TradingEngine, SYMBOLS, QUOTE_FRESH_MS } from './engine';
 import type { Order, Side, Snapshot, SymbolId } from './engine';
 import { getLiveStatus, LiveClient } from './live';
 import type { LiveStatus, LivePhase } from './live';
+import { classifyUsSession } from './sessions';
+import type { SessionInfo } from './sessions';
 import {
-  ComedyDirector,
   createComedyStats,
+  drawClawPrize,
   drawFortune,
   evaluateShiftRoast,
   flipDestinyCoin,
@@ -15,8 +17,28 @@ import {
 import type { InteractId, NpcId, NpcState, SceneId } from './comedy';
 import { SoundBoard } from './sfx';
 
-type Panel = 'terminal' | 'book' | 'finish' | 'summary' | 'help' | 'mode' | 'fortune';
-type Mode = 'closes' | 'practice' | 'live';
+type Panel = 'terminal' | 'book' | 'finish' | 'summary' | 'help' | 'mode' | 'fortune' | 'outing';
+type Mode = 'auto' | 'holiday' | 'live';
+
+interface UpstreamQuote {
+  price: number;
+  regularClose: number;
+  referenceClose: number;
+  changePercent: number;
+  marketTime: number;
+  series: number[];
+}
+
+interface QuotesResponse {
+  available: boolean;
+  source?: string;
+  fetchedAt?: number;
+  stale?: boolean;
+  session?: SessionInfo;
+  quotes?: Record<SymbolId, UpstreamQuote>;
+  closes?: CloseRow[];
+}
+
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const dialog = get<HTMLDialogElement>('dialog');
 const content = get('dialog-content');
@@ -28,37 +50,19 @@ const signed = (value: number) => (value < 0 ? '−' : '+') + usd.format(Math.ab
 const percent = (change: number) => (change < 0 ? '−' : '+') + Math.abs(change).toFixed(2) + '%';
 const money = (value?: number) => value === undefined ? '—' : usd.format(value);
 const closeBase = import.meta.env.VITE_LIVE_BASE_URL?.trim();
-type CloseRow = {date:string; prices:Record<SymbolId,number>};
-// Unadjusted regular-session closes, ascending by US trading date.
+const quotesUrl = closeBase ? closeBase.replace(/\/$/, '') + '/api/quotes' : '/api/quotes';
+
+type CloseRow = { date: string; prices: Record<SymbolId, number> };
+// Verified regular-session closes fallback, ascending by US trading date.
 const closeHistory: CloseRow[] = [
-  {date:'2026-11-20',prices:{AAPL:342.56,MSFT:484.52,NVDA:125.53}},
-  {date:'2026-11-23',prices:{AAPL:349.08,MSFT:492.50,NVDA:165.05}},
-  {date:'2026-11-24',prices:{AAPL:354.07,MSFT:496.13,NVDA:155.38}},
-  {date:'2026-11-25',prices:{AAPL:355.58,MSFT:489.93,NVDA:149.30}},
-  {date:'2026-11-27',prices:{AAPL:358.54,MSFT:492.85,NVDA:150.49}},
+  { date: '2026-11-20', prices: { AAPL: 342.56, MSFT: 484.52, NVDA: 125.53 } },
+  { date: '2026-11-23', prices: { AAPL: 349.08, MSFT: 492.50, NVDA: 165.05 } },
+  { date: '2026-11-24', prices: { AAPL: 354.07, MSFT: 496.13, NVDA: 155.38 } },
+  { date: '2026-11-25', prices: { AAPL: 355.58, MSFT: 489.93, NVDA: 149.30 } },
+  { date: '2026-11-27', prices: { AAPL: 358.54, MSFT: 492.85, NVDA: 150.49 } },
 ];
-const latestClose = () => closeHistory[closeHistory.length-1];
-let closesFromFeed = false;
-async function refreshClosingPrices() {
-  if (!closeBase || document.hidden) return;
-  try {
-    const response = await fetch(closeBase.replace(/\/$/, '') + '/api/closes', {cache:'no-store', signal:AbortSignal.timeout(8000)});
-    if (!response.ok) return;
-    const data = await response.json();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(data.date) || data.date < latestClose().date ||
-        !SYMBOLS.every(s => Number.isFinite(data.prices?.[s]) && data.prices[s] > 0)) return;
-    if (latestClose().date === data.date) closeHistory.pop();
-    closeHistory.push({date:data.date,prices:data.prices});
-    if (closeHistory.length > 5) closeHistory.shift();
-    closesFromFeed = true;
-    render();
-  } catch { /* Keep the last verified date and all three prices together. */ }
-}
-if (closeBase) {
-  void refreshClosingPrices();
-  window.setInterval(refreshClosingPrices, 15 * 60000);
-  document.addEventListener('visibilitychange', refreshClosingPrices);
-}
+const latestClose = () => closeHistory[closeHistory.length - 1]!;
+
 const orderNames = { filled: '已成交', pending: '等待成交', rejected: '已退單', cancelled: '已取消' };
 const orderSide = (side: Side) => side === 'buy' ? '買入' : '賣出';
 const node = (tag: string, value: string, cls?: string) => {
@@ -68,9 +72,16 @@ const node = (tag: string, value: string, cls?: string) => {
   return element;
 };
 
-let practice = new TradingEngine();
-let step = 0;
-let mode: Mode = 'closes';
+let autoEngine = new TradingEngine();
+let autoSeeded = false;
+let lastAutoTickTime = 0;
+let lastQuotesSuccessAt = 0;
+let autoQuotesSource = '即時美股報價';
+let sessionInfo: SessionInfo = classifyUsSession(Date.now());
+let latestUpstreamQuotes: Record<SymbolId, UpstreamQuote> | undefined;
+let closesFromFeed = false;
+
+let mode: Mode = 'auto';
 let panel: Panel | null = null;
 let stock: SymbolId = 'AAPL';
 let side: Side = 'buy';
@@ -84,12 +95,9 @@ let sendingUntil = 0;
 let pendingLiveId = '';
 let requestedFinish = false;
 let toastTimer = 0;
-const anchor: Record<Mode, Partial<Record<SymbolId, number>>> = { practice: {}, live: {}, closes: {} };
-let practiceBasis = {prices:latestClose().prices, step:79};
-let practiceStarted = false;
+const anchor: Record<Mode, Partial<Record<SymbolId, number>>> = { auto: {}, holiday: {}, live: {} };
 
-// Comedy expansion state
-const director = new ComedyDirector();
+// Comedy & Taipei & Immersive state
 const sfx = new SoundBoard();
 let stats = createComedyStats();
 let caffeineStacks = 0;
@@ -99,28 +107,17 @@ let panicAlarmUntil = 0;
 let summarySceneApplied = false;
 let currentWhisper = '';
 let whisperUntil = 0;
-let lastInternTalkAt = 0;
+let immersive = false;
 const npcVariants: Record<NpcId, number> = { kevin: 0, ahzhe: 0, auntie: 0, kai: 0, senpai: 0 };
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-const sceneMeta: Record<SceneId, { kicker: string; title: string; location: string }> = {
-  floor: { kicker: 'FIRST-PERSON VIEW · 42F', title: '紐約交易室', location: 'NEW YORK, NY · 42F' },
-  rooftop: { kicker: 'VIP COOL-DOWN ZONE', title: '天台吹風區', location: 'ROOFTOP · WINDY' },
-  yacht: { kicker: 'PROFIT CELEBRATION', title: '華爾街私人遊艇', location: 'HUDSON RIVER · VIP' },
-  park: { kicker: 'BUDGET HOUSING', title: '中央公園紙箱區', location: 'CENTRAL PARK · BENCH #4' },
-};
 
-function seedPractice() {
-  practice = new TradingEngine();
-  director.reset();
-  practiceBasis = {prices:latestClose().prices, step:79};
-  anchor.practice = {};
-  const now = Date.now();
-  for (step = 0; step < 80; step++) {
-    const time = now - (79 - step) * 1000;
-    for (const tick of practiceTicks(step, time, practiceBasis)) practice.tick(tick, time);
-  }
-}
-seedPractice();
+const sceneMeta: Record<SceneId, { kicker: string; title: string; location: string }> = {
+  floor: { kicker: 'FIRST-PERSON VIEW · 42F', title: '台北信義交易室', location: 'TAIPEI, TW · 42F' },
+  rooftop: { kicker: '43F VIP COOL-DOWN ZONE', title: '信義頂樓天台', location: 'TAIPEI · ROOFTOP' },
+  taipei: { kicker: 'HOLIDAY OUTING · XINYI', title: '台北信義街頭夜市', location: 'TAIPEI STREET · 1F' },
+  yacht: { kicker: 'PROFIT CELEBRATION', title: '大稻埕私人遊艇', location: 'TAMSUI RIVER · VIP' },
+  park: { kicker: 'BUDGET HOUSING', title: '大安森林公園紙箱區', location: 'DAAN PARK · BENCH #4' },
+};
 
 function toast(message: string) {
   get('toast').textContent = message;
@@ -148,6 +145,78 @@ function setScene(next: SceneId) {
   render();
 }
 
+function applyAutoQuotes(data: QuotesResponse) {
+  const now = Date.now();
+  if (data.session) sessionInfo = data.session;
+  else sessionInfo = classifyUsSession(now);
+
+  if (Array.isArray(data.closes) && data.closes.length > 0) {
+    const valid = data.closes.filter(
+      row => /^\d{4}-\d{2}-\d{2}$/.test(row.date) && SYMBOLS.every(s => Number.isFinite(row.prices?.[s]) && row.prices[s] > 0),
+    );
+    if (valid.length > 0) {
+      closeHistory.splice(0, closeHistory.length, ...valid.slice(-5));
+      closesFromFeed = true;
+    }
+  }
+
+  const quotes = data.quotes;
+  if (!quotes || !SYMBOLS.every(s => Number.isFinite(quotes[s]?.price) && quotes[s].price > 0)) {
+    return;
+  }
+
+  latestUpstreamQuotes = quotes;
+  lastQuotesSuccessAt = now;
+  autoQuotesSource = data.source || '即時美股報價';
+
+  if (!sessionInfo.tradable) {
+    autoEngine.setMarket('closed', now);
+    return;
+  }
+
+  if (!autoSeeded) {
+    autoEngine = new TradingEngine();
+    anchor.auto = {};
+    let seedTime = now - 6000;
+    for (const symbol of SYMBOLS) {
+      const q = quotes[symbol];
+      const series = Array.isArray(q.series) && q.series.length > 0 ? q.series : [q.price];
+      anchor.auto[symbol] = q.referenceClose > 0 ? q.referenceClose : series[0];
+      const start = now - (series.length - 1) * 10;
+      for (let i = 0; i < series.length; i++) {
+        const ptTime = start + i * 10;
+        autoEngine.tick({ symbol, price: series[i]!, time: ptTime }, ptTime);
+        seedTime = Math.max(seedTime, ptTime);
+      }
+    }
+    autoSeeded = true;
+    lastAutoTickTime = seedTime;
+  } else if (!autoEngine.snapshot().settled) {
+    const tickTime = Math.max(now, lastAutoTickTime + 1);
+    lastAutoTickTime = tickTime;
+    autoEngine.setMarket('open', tickTime);
+    for (const symbol of SYMBOLS) {
+      const q = quotes[symbol];
+      anchor.auto[symbol] = q.referenceClose > 0 ? q.referenceClose : anchor.auto[symbol] ?? q.price;
+      autoEngine.tick({ symbol, price: q.price, time: tickTime }, tickTime);
+    }
+  }
+}
+
+async function pollQuotes() {
+  if (document.hidden || mode === 'live') return;
+  try {
+    const res = await fetch(quotesUrl, { cache: 'no-store', signal: AbortSignal.timeout(7000) });
+    if (!res.ok) return;
+    const data = (await res.json()) as QuotesResponse;
+    if (!data?.available) return;
+    applyAutoQuotes(data);
+    render();
+  } catch {
+    /* Keep existing market marks until upstream quote feed recovers. */
+  }
+}
+
 const client = new LiveClient({
   onState(account, status) {
     liveAccount = account;
@@ -170,17 +239,27 @@ const client = new LiveClient({
     if (mode === 'live') { toast(message); render(); }
   },
 });
-const current = () => mode === 'live' ? liveAccount : practice.snapshot();
-const showingCloses = () => mode === 'closes' || (mode === 'live' && liveStatus?.market === 'closed');
-function source() { return mode === 'live' ? liveStatus?.source || '授權即時行情' : '自建模擬行情'; }
+
+const current = () => mode === 'live' ? liveAccount : autoEngine.snapshot();
+const isHolidayOpen = () => mode === 'holiday' || (mode === 'auto' && !sessionInfo.tradable) || (mode === 'live' && liveStatus?.market === 'closed');
+const showingCloses = () => mode === 'holiday' || (mode === 'auto' && !sessionInfo.tradable) || (mode === 'live' && liveStatus?.market === 'closed');
+
+function source() {
+  if (mode === 'live') return liveStatus?.source || '授權即時行情';
+  return autoQuotesSource;
+}
+
 function marketInfo() {
-  if (mode === 'closes') return '真實收盤行情';
-  if (mode === 'practice') return '模擬練習';
+  if (mode === 'holiday') return '休市放假 · 收盤行情';
+  if (mode === 'auto') {
+    if (!sessionInfo.tradable) return '休市放假 · 收盤行情';
+    return sessionInfo.label + (autoSeeded ? '' : ' · 連線中');
+  }
   if (livePhase === 'expired') return '本輪連線已到期';
-  if (livePhase !== 'connected') return livePhase === 'reconnecting' ? '即時模式 · 重新連線中' : '即時模式 · 連線中';
-  if (liveStatus?.market === 'closed') return '即時模式 · 休市';
-  if (liveStatus?.connection !== 'online' || liveStatus.market !== 'open') return '即時模式 · 等待行情';
-  return '即時模式 · 盤中';
+  if (livePhase !== 'connected') return livePhase === 'reconnecting' ? '專線即時 · 重新連線中' : '專線即時 · 連線中';
+  if (liveStatus?.market === 'closed') return '專線即時 · 休市';
+  if (liveStatus?.connection !== 'online' || liveStatus.market !== 'open') return '專線即時 · 等待行情';
+  return '專線即時 · 盤中';
 }
 
 // All chart points originate in the account's accepted trade stream.
@@ -209,10 +288,12 @@ function draw(canvas: HTMLCanvasElement, prices: number[], positive: boolean, gr
   }
   if (prices.length === 1) { ctx.fillStyle=color; ctx.beginPath(); ctx.arc(x(0),y(prices[0]),2,0,Math.PI*2); ctx.fill(); }
 }
+
 function changeFor(account: Snapshot | undefined, symbol: SymbolId) {
   const reference = anchor[mode][symbol], latest = account?.quotes[symbol];
   return !reference || !latest ? undefined : (latest.price / reference - 1) * 100;
 }
+
 const emblems: Record<SymbolId,string> = {
   AAPL: '<span class="stock-emblem" aria-hidden="true">a</span>',
   MSFT: '<span class="stock-emblem msft" aria-hidden="true"><span class="windows-logo"><i></i><i></i><i></i><i></i></span></span>',
@@ -224,9 +305,17 @@ for (const symbol of SYMBOLS) {
   row.innerHTML = emblems[symbol] + '<span class="stock-label"><strong>'+symbol+'</strong><small>'+companies[symbol]+'</small></span><canvas class="spark" id="spark-'+symbol+'" aria-hidden="true"></canvas><span class="stock-values"><strong id="price-'+symbol+'">—</strong><small id="change-'+symbol+'">—</small></span>';
   row.onclick = () => { stock = symbol; openPanel('terminal'); };
   get('watch-list').append(row);
+
+  const hudRow = document.createElement('button');
+  hudRow.type = 'button';
+  hudRow.className = 'hud-ticker';
+  hudRow.innerHTML = '<strong>'+symbol+'</strong><span id="hud-price-'+symbol+'">—</span><small id="hud-chg-'+symbol+'">—</small>';
+  hudRow.onclick = () => { stock = symbol; openPanel('terminal'); };
+  get('hud-tickers').append(hudRow);
 }
+
 function tradeBlock(account?: Snapshot) {
-  if (showingCloses()) return '收盤行情僅供查看';
+  if (showingCloses()) return '美股休市放假 · 收盤價僅供查看';
   if (mode === 'live' && livePhase !== 'connected') return liveMessage || '等待行情連線';
   if (!account) return '等待帳戶資料';
   if (account.settled) return '本輪已結算';
@@ -237,6 +326,7 @@ function tradeBlock(account?: Snapshot) {
   if (!quote || Date.now()-quote.time >= QUOTE_FRESH_MS) return '等待最新成交';
   return '';
 }
+
 function displayedQuote(account: Snapshot | undefined, symbol: SymbolId) {
   if (showingCloses()) {
     const last = latestClose(), history = closeHistory.map(day=>day.prices[symbol]);
@@ -248,16 +338,24 @@ function displayedQuote(account: Snapshot | undefined, symbol: SymbolId) {
   if (!tick) return undefined;
   const history = account!.history[symbol].map(t=>t.price);
   anchor[mode][symbol] ??= history[0] ?? tick.price;
-  return {...tick,history,change:changeFor(account,symbol), referenceOnly:false,marketDate:'',
-    source:mode==='practice'?'SIMULATION':source()};
+  const label = mode === 'live'
+    ? source()
+    : sessionInfo.session === 'regular'
+      ? 'REGULAR SESSION'
+      : sessionInfo.session === 'pre'
+        ? 'PRE-MARKET'
+        : sessionInfo.session === 'post'
+          ? 'AFTER-HOURS'
+          : '24H OVERNIGHT';
+  return {...tick, history, change:changeFor(account,symbol), referenceOnly:false, marketDate:'', source: label};
 }
 
 function buildNpcStates(account: Snapshot | undefined): Record<NpcId, NpcState> {
   const ctx = {
     account,
     mode,
+    session: sessionInfo.session,
     scene: activeScene,
-    internCall: director.latestInternCall,
   };
   return {
     kevin: getNpcReaction('kevin', { ...ctx, variant: npcVariants.kevin }),
@@ -283,58 +381,77 @@ function submitOrder(targetSymbol: SymbolId, targetSide: Side, quantity: number,
     }
     pendingLiveId = order.id;
   } else {
-    practice.submit(order);
+    autoEngine.submit(order);
   }
   latestOrder = order.id;
   sendingUntil = Date.now() + 650;
   return true;
 }
 
+function toggleImmersive(force?: boolean) {
+  const next = force ?? !immersive;
+  immersive = next;
+  document.body.classList.toggle('immersive', immersive);
+  try {
+    if (immersive && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+      void document.documentElement.requestFullscreen().catch(() => {});
+    } else if (!immersive && document.fullscreenElement && document.exitFullscreen) {
+      void document.exitFullscreen().catch(() => {});
+    }
+  } catch {
+    /* CSS full-viewport immersive mode remains active. */
+  }
+  window.setTimeout(() => {
+    room?.resize();
+    render();
+  }, 50);
+  render();
+}
+
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && immersive) {
+    immersive = false;
+    document.body.classList.remove('immersive');
+    room?.resize();
+    render();
+  }
+});
+
 function renderComedyHud(account: Snapshot | undefined) {
   const now = Date.now();
   if (caffeineStacks > 0 && now >= stats.caffeineUntil) caffeineStacks = 0;
 
-  // News bar (practice mode only)
-  const newsBar = get('news-bar');
-  newsBar.hidden = mode !== 'practice';
-  if (mode === 'practice') {
-    if (!director.latestNews) director.nextFakeNews();
-    const news = director.latestNews!;
-    const tag = get('news-tag');
-    tag.textContent = news.tag;
-    tag.className = 'news-pill ' + (news.impact > 0 ? 'up' : news.impact < 0 ? 'down' : '');
-    get('news-text').textContent = news.headline;
-  }
-
-  // Mute button & active buffs
+  get('fullscreen-btn').textContent = immersive ? '✕ 離開全螢幕 (F)' : '⛶ 全螢幕 (F)';
+  get('top-fullscreen').textContent = immersive ? '✕ 離開全螢幕' : '⛶ 沉浸全螢幕';
   get('mute-btn').textContent = sfx.muted ? '🔇 靜音中' : '🔊 音效';
+
   const chips = get('buff-chips');
   chips.replaceChildren();
   if (stats.woodfishHits > 0) chips.append(node('span', '🪵 功德 ' + stats.woodfishHits, 'buff-chip'));
   if (caffeineStacks > 0) {
-    chips.append(node('span', '⚡ 咖啡 x' + caffeineStacks + (caffeineStacks >= 3 ? '（手抖）' : ''), 'buff-chip'));
+    chips.append(node('span', '⚡ 體力 x' + caffeineStacks + (caffeineStacks >= 3 ? '（手抖）' : ''), 'buff-chip'));
   }
   if (stats.panicArmed) chips.append(node('span', '🚨 PANIC 已掀蓋', 'buff-chip hot'));
 
-  // Panic overlay
+  // Immersive HUD updates
+  get('hud-session-label').textContent = marketInfo();
+  get('hud-equity').textContent = money(account?.equity);
+  const hudPnl = get('hud-pnl');
+  hudPnl.textContent = account ? signed(account.pnl) : '—';
+  hudPnl.className = account?.pnl ? (account.pnl > 0 ? 'up' : 'down') : '';
+
   get('panic-overlay').hidden = now >= panicAlarmUntil;
 
-  // Scene labels
   const meta = sceneMeta[activeScene];
   get('scene-kicker').textContent = meta.kicker;
   get('scene-title').textContent = meta.title;
   get('scene-location').textContent = meta.location;
 
-  // Whisper / Intern call banner
   const whisperEl = get('npc-whisper');
-  const internText = mode === 'practice' && director.latestInternCall
-    ? '📢 冥燈阿哲：' + director.latestInternCall.speech
-    : '';
-  const shownWhisper = now < whisperUntil ? currentWhisper : internText;
+  const shownWhisper = now < whisperUntil ? currentWhisper : '';
   whisperEl.hidden = !shownWhisper;
   if (shownWhisper) whisperEl.textContent = shownWhisper;
 
-  // Contextual primary E button + quick terminal button
   const enterBtn = get<HTMLButtonElement>('enter');
   const quickTerm = get<HTMLButtonElement>('quick-terminal');
   if (roomTarget) {
@@ -346,22 +463,24 @@ function renderComedyHud(account: Snapshot | undefined) {
     quickTerm.hidden = true;
     enterBtn.title = '點擊可直接使用交易終端，或走近桌邊道具 / 同事按 E';
   } else {
-    get('enter-label').textContent = '返回交易室';
+    get('enter-label').textContent = '回 42F 交易室';
     quickTerm.hidden = false;
-    enterBtn.title = '點擊返回 42F 交易室';
+    enterBtn.title = '點擊返回 42F 台北信義交易室';
   }
 
-  // Gag strip state
+  // Toggle floor vs taipei street quick action strip
+  get('floor-strip').hidden = activeScene === 'taipei';
+  get('taipei-strip').hidden = activeScene !== 'taipei';
   get('btn-panic').classList.toggle('armed', stats.panicArmed);
-  get('btn-scene').textContent = activeScene === 'floor' ? '🌬️ 去天台' : '🏢 回交易室';
+  get('btn-scene').textContent = activeScene === 'floor' ? '🌬️ 43F天台' : '🏢 回 42F';
+  get('btn-taipei').textContent = isHolidayOpen() ? '🏖️ 逛台北（已開放）' : '🏖️ 逛台北（休假）';
 
-  // Sync 3D world
   const allNpcStates = buildNpcStates(account);
-  const tickerText = mode === 'practice' && director.latestNews
-    ? director.latestNews.headline
-    : activeScene === 'floor'
-      ? '走近同事、金牛祭壇、碎紙機或桌邊道具按 E 互動！'
-      : meta.title;
+  const holidayOpen = isHolidayOpen();
+  const tickerText = holidayOpen
+    ? '休市放假中！快去後面搭電梯離開大樓逛台北夜市喝珍奶！'
+    : `${sessionInfo.label} (${sessionInfo.detail}) · 真實美股即時報價連線中`;
+
   room?.setComedyState({
     scene: activeScene,
     npcStates: allNpcStates,
@@ -370,6 +489,7 @@ function renderComedyHud(account: Snapshot | undefined) {
     panicAlarmUntil,
     caffeineLevel: caffeineStacks,
     pnl: account?.pnl ?? 0,
+    holidayOpen,
     reducedMotion: reducedMotion(),
   });
 }
@@ -390,24 +510,30 @@ function render() {
     label.textContent = change === undefined ? '—' : percent(change);
     label.className = change === undefined ? '' : change >= 0 ? 'up' : 'down';
     draw(get<HTMLCanvasElement>('spark-'+symbol),quote?.history ?? [],(change ?? 0)>=0);
+
+    // Sync immersive HUD ticker values
+    get('hud-price-'+symbol).textContent = money(quote?.price);
+    const hudChg = get('hud-chg-'+symbol);
+    hudChg.textContent = change === undefined ? '—' : percent(change);
+    hudChg.className = change === undefined ? '' : change >= 0 ? 'up' : 'down';
   }
   room?.setQuotes(quotes,stock);
   const reference = showingCloses();
   get('quote-time').textContent = reference ? latestClose().date+' 美東' : last ? clock(last) : '— ET';
-  get('watch-columns').textContent = reference ? '收盤價 / 較上筆收盤' : mode === 'practice' ? '模擬成交 / 本輪漲跌' : '最新成交 / 本輪漲跌';
-  get('watch-series').textContent = reference ? '近 '+closeHistory.length+' 筆收盤' : '本輪走勢';
+  get('watch-columns').textContent = reference ? '收盤價 / 較上筆收盤' : sessionInfo.session === 'regular' ? '即時成交 / 漲跌幅' : `${sessionInfo.label} / 較收盤`;
+  get('watch-series').textContent = reference ? '近 '+closeHistory.length+' 筆收盤' : `${sessionInfo.label}走勢`;
   const link=get<HTMLAnchorElement>('close-source');
   link.hidden=!reference;
-  link.href=closesFromFeed?'https://massive.com/docs/rest/stocks/aggregates/daily-ticker-summary':'https://www.financecharts.com/compare/NVDA%2CAAPL%2CMSFT/summary/price';
+  link.href=closesFromFeed?'https://finance.yahoo.com':'https://www.financecharts.com/compare/NVDA%2CAAPL%2CMSFT/summary/price';
   get('mode-label').textContent = marketInfo();
-  get('feed-name').textContent = reference ? '真實收盤' : source();
+  get('feed-name').textContent = reference ? '休市收盤價' : source();
   get('equity').textContent = money(account?.equity);
   get('cash').textContent = money(account?.cash);
   get('holdings').textContent = money(account ? account.equity-account.cash : undefined);
   get('pnl').textContent = account ? signed(account.pnl) : '—';
   get('pnl').className = account?.pnl ? (account.pnl > 0 ? 'up' : 'down') : '';
   get('finish').firstChild!.textContent = account?.settled ? '本輪結算 ' : '結束本輪 ';
-  get<HTMLButtonElement>('finish').disabled = !account || mode==='closes';
+  get<HTMLButtonElement>('finish').disabled = !account || showingCloses();
   renderComedyHud(account);
   if (panel === 'terminal') renderTerminal();
   if (panel === 'book' || panel === 'summary') renderBook();
@@ -423,12 +549,18 @@ dialog.addEventListener('close', () => {
 });
 dialog.addEventListener('click', event => { if (event.target === dialog) closePanel(); });
 get('close').onclick = closePanel;
+
 const headings: Record<Panel, [string, string]> = {
-  terminal: ['ORDER TERMINAL','交易終端'], book: ['LEDGER','我的帳本'],
-  finish: ['END OF SHIFT','結束本輪交易？'], summary: ['SHIFT SUMMARY','本輪結算'],
-  help: ['CONTROLS','操作指南'], mode: ['MARKET FEED','行情模式'],
-  fortune: ['BULL ALTAR','華爾街金牛靈籤'],
+  terminal: ['ORDER TERMINAL','交易終端'],
+  book: ['LEDGER','我的帳本'],
+  finish: ['END OF SHIFT','結束本輪交易？'],
+  summary: ['SHIFT SUMMARY','本輪結算'],
+  help: ['CONTROLS','操作指南'],
+  mode: ['MARKET FEED','行情模式'],
+  fortune: ['BULL ALTAR','台北金牛靈籤'],
+  outing: ['HOLIDAY PASS','現在還在交易時段喔！'],
 };
+
 function action(label: string, fn:()=>void, primary=false) {
   const b = node('button',label,primary?'primary':'secondary') as HTMLButtonElement;
   b.onclick = fn; return b;
@@ -469,17 +601,32 @@ function openPanel(next: Panel) {
   if (next === 'terminal') setupTerminal();
   if (next === 'book' || next === 'summary') renderBook();
   if (next === 'fortune') renderFortune();
+  if (next === 'outing') {
+    content.append(
+      node('p', `目前正處於【${sessionInfo.label}】真實交易時段，大樓外出電梯門禁管制中——美股休市放假時才會自動開放下樓逛台北街頭！想現在切換到「休市放假體驗」並搭電梯出大樓嗎？`, 'dialog-copy'),
+    );
+    const buttons = node('div', '', 'dialog-actions');
+    buttons.append(
+      action('繼續留守看盤', closePanel),
+      action('🏖️ 切換休假模式並逛台北', () => {
+        switchMode('holiday');
+        setScene('taipei');
+        toast('🏖️ 已切換至休市放假模式！歡迎來到台北信義街頭夜市！');
+      }, true),
+    );
+    content.append(buttons);
+  }
   if (next === 'finish') {
-    content.append(node('p','以最近一筆有效成交價計算持股市值，並取消尚未成交的委託。你可以在結算後回顧每筆交易並領取 HR 評價。','dialog-copy'));
+    content.append(node('p','以最近一筆有效報價計算持股市值，並取消尚未成交的委託。你可以在結算後回顧每筆交易並領取 HR 評價。','dialog-copy'));
     const buttons = node('div','','dialog-actions');
     buttons.append(action('繼續交易',closePanel),action('確認收班',()=>{
-      if (mode === 'practice') { practice.settle(); openPanel('summary'); render(); }
+      if (mode !== 'live') { autoEngine.settle(); openPanel('summary'); render(); }
       else if (client.finish()) { requestedFinish = true; toast('已送出結算要求'); }
       else toast('請等待即時連線恢復');
     },true)); content.append(buttons);
   }
   if (next === 'help') {
-    content.innerHTML = '<ol class="guide-list"><li>點擊房間進入第一人稱視角。用 WASD 移動、滑鼠轉頭，Esc 釋放游標；也可拖曳場景環視。</li><li>走近交易桌、同事 NPC、左後方「茶水間與金牛祭壇」、右後方「老闆魚缸室碎紙機」或正後方「天台逃生門」，瞄準目標按 E 即可互動。</li><li>桌邊還有四大舒壓神器：敲電子木魚積功德、喝咖啡加速兼手抖、擲命運硬幣隨機下單，以及雙擊 PANIC 大紅鈕全倉清倉！</li><li>模擬練習模式下，實習生「冥燈阿哲」喊買那檔高機率反轉，且會持續推播荒謬財經快訊；按「結束本輪」還會獲得毒舌職稱與專屬結局現場。</li></ol>';
+    content.innerHTML = '<ol class="guide-list"><li>點擊畫面進入第一人稱視角。用 WASD 移動、滑鼠轉頭、按 F 鍵一鍵切換「沉浸式全螢幕」，Esc 釋放游標。</li><li>本系統會自動依美東時間切換「盤前 / 盤中 / 盤後 / 24H 夜盤」真實美股報價，僅在週末與美股假日顯示收盤價。</li><li>走近交易桌、同事 NPC、茶水間金牛祭壇、老闆高爾夫魚缸室或 43F 天台逃生門按 E 互動；桌邊還有木魚、濃縮咖啡、命運硬幣與 PANIC 清倉大紅鈕！</li><li>美股休市放假（或手動切至休假模式）時，右後方電梯會解鎖，按 E 即可離開大樓到台北信義街頭買珍奶、吃雞排、玩夾娃娃機！</li></ol>';
   }
   if (next === 'mode') { showModes(); void refreshStatus(); }
 }
@@ -490,10 +637,10 @@ function triggerCoinFlip() {
   room?.triggerPropAnim('coin');
   const outcome = flipDestinyCoin();
   const account = current();
-  if (mode === 'closes' || showingCloses()) {
+  if (showingCloses()) {
     const note = outcome === 'edge'
-      ? '🪙 奇蹟！硬幣竟然直立在桌縫！請切換到「模擬練習」讓老天幫你操盤！'
-      : `🪙 硬幣擲出${outcome === 'heads' ? '正面（買進！）' : '反面（賣出！）'} — 快切換到「模擬練習」模式就能自動下單！`;
+      ? '🪙 奇蹟！硬幣竟然直立在桌縫！可惜今天休市放假，不用自己收班了！'
+      : `🪙 硬幣擲出${outcome === 'heads' ? '正面（看漲）' : '反面（看跌）'} — 目前美股休市放假中，開盤時再讓硬幣幫你下單！`;
     spawnFx(outcome === 'edge' ? '🪙 硬幣直立！' : outcome === 'heads' ? '🪙 正面：看漲' : '🪙 反面：看跌');
     toast(note);
     render();
@@ -503,8 +650,8 @@ function triggerCoinFlip() {
   if (outcome === 'edge') {
     spawnFx('🪙 硬幣直立！天意收班！');
     toast('🪙 奇蹟！硬幣直立在桌縫！天意叫你立刻收班下班！');
-    if (mode === 'practice' && !practice.snapshot().settled) {
-      practice.settle();
+    if (mode === 'auto' && !autoEngine.snapshot().settled) {
+      autoEngine.settle();
       openPanel('summary');
     }
     render();
@@ -559,9 +706,9 @@ function triggerPanic() {
   panicAlarmUntil = Date.now() + 3500;
   sfx.play('panic');
   room?.triggerPropAnim('panic');
-  if (mode === 'closes' || showingCloses()) {
-    spawnFx('🚨 警報測試！（無持股）');
-    toast('🚨 警報測試成功！（目前為收盤觀摩模式，無法賣出持股）');
+  if (showingCloses()) {
+    spawnFx('🚨 警報測試！（休市無交易）');
+    toast('🚨 警報測試成功！（目前為休市放假，無法賣出持股）');
     render();
     return;
   }
@@ -584,7 +731,7 @@ function triggerPanic() {
     if (mode === 'live') {
       if (client.submit(order)) { pendingLiveId = order.id; submitted += 1; }
     } else {
-      practice.submit(order);
+      autoEngine.submit(order);
       submitted += 1;
     }
     latestOrder = order.id;
@@ -647,30 +794,69 @@ function handleInteract(id: InteractId) {
       setScene('rooftop');
       toast(
         pnl < 0
-          ? '🟢 已進入 VIP 冷靜天台，吹吹風再回座位凹單吧。'
+          ? '🟢 已進入 43F VIP 冷靜天台，看著台北 101 吹吹風再回座位吧。'
           : '🌬️ 保全廣播：「帳戶還沒賠錢就跑來天台吹風？當心被記薪水小偷！」',
       );
       return;
     }
+    case 'taipei-door':
+      if (isHolidayOpen()) {
+        sfx.play('bell');
+        setScene('taipei');
+        toast('🏖️ 美股休市放假囉！歡迎來到台北信義街頭夜市商圈！');
+      } else {
+        sfx.play('talk');
+        openPanel('outing');
+      }
+      return;
     case 'floor-door':
       sfx.play('talk');
       setScene('floor');
-      toast('🏢 已返回 42F 紐約交易室，繼續操盤！');
+      toast('🏢 已搭電梯返回 42F 台北信義交易室！');
       return;
     case 'shout':
       sfx.play('shout');
       spawnFx('📢 「還——我——本——金——！！」');
-      toast('🏙️ 對面摩天大樓傳來回音：「不——可——能——（再去買 NVDA 吧）」');
+      toast('🏙️ 台北 101 方向傳來回音：「不——可——能——（明天記得設停損）」');
+      return;
+    case 'boba':
+      stats.bobaDrinks += 1;
+      caffeineStacks += 1;
+      stats.caffeineUntil = Date.now() + 25_000;
+      sfx.play('coffee');
+      spawnFx('🧋 全糖珍奶大冰奶！移速爆衝');
+      toast('🧋 喝完台灣全糖珍奶大冰奶，心情與雙腳同時起飛！');
+      render();
+      return;
+    case 'chicken':
+      sfx.play('coffee');
+      spawnFx('🐔 比臉大脆皮雞排（要切小辣）');
+      toast('🐔 香氣撲鼻！老闆：「帥哥切不切？不要辣齁！美股休市吃雞排最爽啦！」');
+      return;
+    case 'claw': {
+      stats.clawPlays += 1;
+      sfx.play('coin');
+      room?.triggerPropAnim('claw');
+      const prize = drawClawPrize();
+      spawnFx(prize.title);
+      toast(`${prize.title} ${prize.message}`);
+      render();
+      return;
+    }
+    case 'scooter':
+      sfx.play('shout');
+      spawnFx('🛵 叭叭！借過買永和豆漿！');
+      toast('🛵 你按了一聲台灣機車喇叭，還順手借了台 YouBike 準備去吃宵夜！');
       return;
     case 'champagne':
       sfx.play('pop');
       room?.triggerPropAnim('champagne');
       spawnFx('🍾 碰！香檳噴發 · 財富自由！');
-      toast('🍾 Kevin：「老闆英明！這瓶香檳記在公司公帳上！」');
+      toast('🍾 Kevin：「老闆英明！今晚大稻埕遊艇記在公司公帳上！」');
       return;
     case 'cardboard':
       sfx.play('paper');
-      spawnFx('📦 防風係數 A+ · 免費入住');
+      spawnFx('📦 大安森林公園第一排・免租金');
       toast('📦 試躺報告：雙層瓦楞紙箱保暖抗跌，比你剛剛買的股票穩多了。');
       return;
     case 'npc-kevin':
@@ -680,10 +866,6 @@ function handleInteract(id: InteractId) {
     case 'npc-senpai': {
       const npcId = id.slice(4) as NpcId;
       npcVariants[npcId] += 1;
-      if (npcId === 'ahzhe' && mode === 'practice' && Date.now() - lastInternTalkAt > 4000) {
-        director.nextInternCall();
-        lastInternTalkAt = Date.now();
-      }
       const npc = buildNpcStates(current())[npcId];
       sfx.play('talk');
       setWhisper(`${npc.name}：${npc.line}`, 8000);
@@ -700,12 +882,12 @@ function setupTerminal() {
     const b = action(symbol,()=>{ stock=symbol; render(); });
     b.dataset.stock = symbol; get('symbols').append(b);
   }
-  const startPractice = action('進入模擬交易',()=>{
-    switchMode('practice');
+  const resumeAuto = action('切回即時報價行情',()=>{
+    switchMode('auto');
     openPanel('terminal');
   },true);
-  startPractice.id='terminal-practice';
-  content.append(startPractice);
+  resumeAuto.id='terminal-resume';
+  content.append(resumeAuto);
   for (const value of ['buy','sell'] as const) {
     const b = action(orderSide(value),()=>{ side=value; renderTerminal(); });
     b.type = 'button'; b.dataset.side=value; get('sides').append(b);
@@ -725,43 +907,45 @@ function setupTerminal() {
     if (mode === 'live') {
       if (!client.submit(order)) { toast('無法送單，請確認行情連線'); return; }
       pendingLiveId = order.id;
-    } else practice.submit(order);
+    } else autoEngine.submit(order);
     latestOrder=order.id; sendingUntil=Date.now()+650;
     render(); window.setTimeout(render,700);
   };
   renderTerminal();
 }
+
 function orderDescription(order: Order) {
   const label = orderSide(order.side)+' '+order.quantity+' 股 '+order.symbol;
   if (order.status === 'filled') return label+' 已成交 · '+money(order.fillPrice)+' / 股';
   return label+' · '+(order.reason || orderNames[order.status]);
 }
+
 function renderTerminal() {
   const account=current(), quote=displayedQuote(account,stock), change=quote?.change;
   const reference=showingCloses();
-  get('dialog-title').textContent = reference ? '收盤行情' : mode==='practice' ? '模擬交易終端' : '交易終端';
+  get('dialog-title').textContent = reference ? '休市收盤行情' : `${sessionInfo.label} · 交易終端`;
   get('dialog-eyebrow').textContent = reference ? 'CLOSING PRICES' : 'ORDER TERMINAL';
   get('order-form').hidden=reference;
-  get('terminal-practice').hidden=!reference;
+  get('terminal-resume').hidden = !(mode === 'holiday' && sessionInfo.tradable);
   get('symbols').querySelectorAll('button').forEach(b=>b.classList.toggle('chosen',b.dataset.stock===stock));
   get('sides').querySelectorAll('button').forEach(b=>b.classList.toggle('chosen',b.dataset.side===side));
   get('instrument-name').textContent = stock+' / '+companies[stock];
   get('instrument-price').textContent = money(quote?.price);
-  const meta = get('instrument-meta'); meta.replaceChildren(node('span',change === undefined ? '—' : percent(change),(change ?? 0)>=0?'up':'down'),node('small',quote ? reference ? quote.marketDate+' 美東' : clock(quote.time) : '等待成交'));
+  const meta = get('instrument-meta'); meta.replaceChildren(node('span',change === undefined ? '—' : percent(change),(change ?? 0)>=0?'up':'down'),node('small',quote ? reference ? quote.marketDate+' 美東' : clock(quote.time) : '等待報價'));
   const chart=get<HTMLCanvasElement>('chart');
-  chart.setAttribute('aria-label',reference?'近五筆正常時段收盤價走勢':'本輪成交價走勢');
+  chart.setAttribute('aria-label',reference?'近五筆正常時段收盤價走勢':'美股即時報價走勢');
   draw(chart,quote?.history??[],(change??0)>=0,true);
   if (reference) {
-    get('account-mini').textContent = '正常交易時段收盤 · 美元／股';
-    get('order-info').textContent = '走勢期間 '+closeHistory[0].date+' 至 '+latestClose().date+'（美東）';
+    get('account-mini').textContent = '休市放假中 · 顯示正常交易時段收盤價（美元／股）';
+    get('order-info').textContent = '走勢期間 '+closeHistory[0]!.date+' 至 '+latestClose().date+'（美東）· 可搭大樓電梯去台北街頭玩！';
     return;
   }
-  get('account-mini').textContent = source()+' · 可用 '+money(account?.cash)+' · 持有 '+(account?.positions[stock] ?? '—')+' 股';
+  get('account-mini').textContent = `${sessionInfo.label} · 可用 ${money(account?.cash)} · 持有 ${account?.positions[stock] ?? '—'} 股`;
   const block=tradeBlock(account), order=account?.orders.find(o=>o.id===latestOrder);
   const submit = get<HTMLButtonElement>('submit-order');
   submit.textContent = '確認'+orderSide(side);
   submit.disabled = !!block || !!pendingLiveId || order?.status==='pending' || Date.now()<sendingUntil;
-  get('order-info').textContent = block || (pendingLiveId ? '委託已送出，等待伺服器確認' : order ? orderDescription(order) : '市價單將以送出後的下一筆有效成交價執行。');
+  get('order-info').textContent = block || (pendingLiveId ? '委託已送出，等待報價成交' : order ? orderDescription(order) : '市價單將以送出後的下一筆最新真實報價執行。');
 }
 
 function renderBook() {
@@ -790,7 +974,7 @@ function renderBook() {
     content.append(card);
   }
 
-  content.append(node('p',(mode==='closes'?'練習帳本':source())+' · 淨值 '+money(account.equity)+' · 本輪損益 '+signed(account.pnl),'metadata'));
+  content.append(node('p',marketInfo()+' · 淨值 '+money(account.equity)+' · 本輪損益 '+signed(account.pnl),'metadata'));
   content.append(node('h3','持股','book-title'));
   const held = SYMBOLS.filter(s=>account.positions[s]>0);
   if (!held.length) content.append(node('p','目前沒有持股。','empty'));
@@ -814,6 +998,7 @@ function renderBook() {
     content.append(buttons);
   }
 }
+
 function restart() {
   latestOrder=''; pendingLiveId=''; sendingUntil=0;
   summarySceneApplied = false;
@@ -823,45 +1008,59 @@ function restart() {
   currentWhisper = '';
   whisperUntil = 0;
   activeScene = 'floor';
-  if (mode==='practice') seedPractice();
-  else { anchor.live={}; liveAccount=undefined; client.newSession(); }
+  if (mode !== 'live') {
+    autoEngine = new TradingEngine();
+    autoSeeded = false;
+    void pollQuotes();
+  } else {
+    anchor.live={}; liveAccount=undefined; client.newSession();
+  }
   room?.reset(); render();
 }
+
 function showModes() {
   if (panel!=='mode') return;
   content.replaceChildren();
-  const practiceButton=action('模擬練習',()=>switchMode('practice')); practiceButton.classList.add('mode-choice');
-  practiceButton.append(node('small','自建美股價格序列＋胡說八道新聞與冥燈阿哲反指標，隨時練習買賣。'));
-  const liveButton=action('盤中即時行情',()=>{
+  const autoButton=action('即時美股行情（自動切換盤前 / 盤中 / 盤後 / 夜盤）',()=>switchMode('auto'));
+  autoButton.classList.add('mode-choice');
+  autoButton.append(node('small',`目前美東時段：${sessionInfo.label}（${sessionInfo.detail}），休市假日自動切為收盤價並開放逛台北。`));
+
+  const holidayButton=action('🏖️ 休市放假模式（收盤行情 ＋ 逛台北街頭）',()=>switchMode('holiday'));
+  holidayButton.classList.add('mode-choice');
+  holidayButton.append(node('small',`${latestClose().date} 美東收盤 · 隨時體驗假日外出電梯，下樓買珍奶、雞排、夾娃娃！`));
+
+  const liveButton=action('授權專線即時逐筆（Massive WS）',()=>{
     if (mode==='live' && livePhase==='expired') { restart(); closePanel(); }
     else switchMode('live');
   });
   liveButton.classList.add('mode-choice'); liveButton.disabled=!liveStatus?.available;
   const detail = liveStatus?.available
     ? (livePhase==='expired'?'上輪連線已到期，點此建立新帳戶。':liveStatus.source+' · '+(liveStatus.market==='closed'?'休市':liveStatus.market==='open'?'正常交易時段':'等待市場狀態'))
-    : liveStatus?.reason || '正在確認即時行情服務。';
+    : liveStatus?.reason || '未設定商業授權專線（不影響一般真實即時報價）。';
   liveButton.append(node('small',detail));
-  const closeButton=action('真實收盤行情',()=>switchMode('closes'));
-  closeButton.classList.add('mode-choice'); closeButton.append(node('small',latestClose().date+' 美東 · 查看已核實的收盤價與走勢。'));
-  content.append(closeButton,practiceButton,liveButton,node('p','練習與即時模式各自計算現金、持股與損益。','metadata'));
+
+  content.append(autoButton,holidayButton,liveButton,node('p','開盤、盤前、盤後與 24H 夜盤皆取用真實美股市場報價。','metadata'));
 }
+
 async function refreshStatus() {
   liveStatus=await getLiveStatus();
   if (panel==='mode') showModes();
 }
+
 function switchMode(next: Mode) {
   if (mode!==next) {
     mode=next; latestOrder=''; pendingLiveId=''; sendingUntil=0; requestedFinish=false;
     summarySceneApplied = false;
-    activeScene = 'floor';
-    room?.reset();
-    if (next==='practice' && !practiceStarted) {seedPractice(); practiceStarted=true;}
-    if (next==='live') client.connect(); else client.close();
+    if (next !== 'holiday' && activeScene === 'taipei') activeScene = 'floor';
+    if (next==='live') client.connect(); else { client.close(); void pollQuotes(); }
   }
   closePanel(); render();
 }
 
 get('mode').onclick=()=>openPanel('mode');
+get('hud-session').onclick=()=>openPanel('mode');
+get('fullscreen-btn').onclick=()=>toggleImmersive();
+get('top-fullscreen').onclick=()=>toggleImmersive();
 get('enter').onclick=()=>{
   if (roomTarget) handleInteract(roomTarget.id);
   else if (activeScene === 'floor') openPanel('terminal');
@@ -870,15 +1069,15 @@ get('enter').onclick=()=>{
 get('quick-terminal').onclick=()=>openPanel('terminal');
 get('help').onclick=()=>openPanel('help');
 get('book').onclick=()=>openPanel('book');
+get('hud-book').onclick=()=>openPanel('book');
 get('nav-book').onclick=event=>{event.preventDefault(); openPanel('book');get('nav-book').classList.add('nav-active');get('nav-floor').classList.remove('nav-active');};
 get('finish').onclick=()=>openPanel(current()?.settled?'summary':'finish');
-get('mute-btn').onclick=()=>{ sfx.toggleMute(); render(); };
-get('news-next').onclick=()=>{
-  const ev = director.nextFakeNews();
-  sfx.play('talk');
-  spawnFx('📰 ' + ev.tag);
-  render();
+get('hud-finish').onclick=()=>{
+  if (showingCloses()) { toast('目前休市放假中，無未結算交易'); return; }
+  openPanel(current()?.settled?'summary':'finish');
 };
+get('mute-btn').onclick=()=>{ sfx.toggleMute(); render(); };
+
 get('btn-woodfish').onclick=()=>handleInteract('woodfish');
 get('btn-coffee').onclick=()=>handleInteract('coffee');
 get('btn-coin').onclick=()=>handleInteract('coin');
@@ -887,6 +1086,21 @@ get('btn-scene').onclick=()=>{
   if (activeScene === 'floor') handleInteract('rooftop-door');
   else handleInteract('floor-door');
 };
+get('btn-taipei').onclick=()=>handleInteract('taipei-door');
+get('btn-boba').onclick=()=>handleInteract('boba');
+get('btn-chicken').onclick=()=>handleInteract('chicken');
+get('btn-claw').onclick=()=>handleInteract('claw');
+get('btn-scooter').onclick=()=>handleInteract('scooter');
+get('btn-back-floor').onclick=()=>handleInteract('floor-door');
+
+window.addEventListener('keydown', event => {
+  const el = event.target;
+  const isEditable = el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+  if (event.code === 'KeyF' && !event.repeat && !isEditable && !dialog.open && !event.altKey && !event.metaKey && !event.ctrlKey) {
+    event.preventDefault();
+    toggleImmersive();
+  }
+});
 
 try {
   room=createRoom(get('room'),{
@@ -898,21 +1112,32 @@ try {
     onLookMode:locked=>{get('crosshair').hidden=!locked;},
   });
 } catch (error) { get('fallback').hidden=false; console.error('3D room unavailable',error); }
+
 render();
+void pollQuotes();
+window.setInterval(() => { void pollQuotes(); }, 3500);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void pollQuotes(); });
+
 window.setInterval(()=>{
-  if (mode==='practice' && !practice.snapshot().settled) {
-    const now=Date.now();
-    director.stepModifiers();
-    if (step % 18 === 0) {
-      const news = director.nextFakeNews();
-      spawnFx('📰 ' + news.tag);
+  const now = Date.now();
+  if (mode === 'auto') {
+    const nextSession = classifyUsSession(now);
+    const changed = nextSession.session !== sessionInfo.session;
+    sessionInfo = nextSession;
+    if (!sessionInfo.tradable) {
+      autoEngine.setMarket('closed', now);
+    } else if (autoSeeded && latestUpstreamQuotes && !autoEngine.snapshot().settled) {
+      if (changed) void pollQuotes();
+      // Keep quote freshness alive across minor HTTP poll jitter while real upstream data is fresh.
+      if (now - lastQuotesSuccessAt < 25_000 && now - lastAutoTickTime >= 9000) {
+        const tickTime = Math.max(now, lastAutoTickTime + 1);
+        lastAutoTickTime = tickTime;
+        autoEngine.setMarket('open', tickTime);
+        for (const symbol of SYMBOLS) {
+          autoEngine.tick({ symbol, price: latestUpstreamQuotes[symbol].price, time: tickTime }, tickTime);
+        }
+      }
     }
-    if (step % 24 === 9) {
-      const call = director.nextInternCall();
-      setWhisper('冥燈阿哲：' + call.speech, 9000);
-    }
-    const ticks = director.applyToTicks(practiceTicks(step++,now,practiceBasis));
-    for (const tick of ticks) practice.tick(tick,now);
   }
   render();
 },1000);

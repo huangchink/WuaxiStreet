@@ -5,13 +5,14 @@ import { WebSocketServer, WebSocket as Socket } from 'ws';
 import { SYMBOLS, TradingEngine } from '../src/engine.ts';
 import { Market, startMassive } from './market.mjs';
 import { closingReader } from './closes.mjs';
+import { quoteReader } from './quotes.mjs';
 
 const sessionLifetime = 30 * 60000;
 const defaultOrigins = 'http://localhost:5173,http://127.0.0.1:5173';
 const marketState = status => status.market === 'closed' ? 'closed'
   : status.market === 'open' && status.connection === 'online' ? 'open' : 'disconnected';
 
-export function createService({ market, readCloses, origins = defaultOrigins, now = Date.now, maxSessions = 64 }) {
+export function createService({ market, readCloses, readQuotes = quoteReader(), origins = defaultOrigins, now = Date.now, maxSessions = 64 }) {
   const allowed = new Set(origins.split(',').map(origin => origin.trim()).filter(Boolean));
   const sessions = new Map();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 2048, perMessageDeflate: false });
@@ -21,11 +22,16 @@ export function createService({ market, readCloses, origins = defaultOrigins, no
     if (origin && !allowed.has(origin)) { response.writeHead(403).end(); return; }
     if (origin) response.setHeader('Access-Control-Allow-Origin', origin);
     response.setHeader('Vary', 'Origin');
-    if (!['/api/status','/api/closes'].includes(request.url)) { response.writeHead(404).end(); return; }
+    if (!['/api/status','/api/closes','/api/quotes'].includes(request.url)) { response.writeHead(404).end(); return; }
     if (request.method !== 'GET') { response.writeHead(405, { Allow: 'GET' }).end(); return; }
     if (request.url === '/api/closes') {
       const result = await readCloses?.();
       response.writeHead(result ? 200 : 503, {'Content-Type':'application/json'});
+      response.end(JSON.stringify(result ?? {available:false})); return;
+    }
+    if (request.url === '/api/quotes') {
+      const result = await readQuotes?.();
+      response.writeHead(result ? 200 : 503, {'Content-Type':'application/json; charset=utf-8'});
       response.end(JSON.stringify(result ?? {available:false})); return;
     }
     response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });

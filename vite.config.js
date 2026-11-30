@@ -1,7 +1,41 @@
 import { defineConfig } from 'vite';
+import { quoteReader } from './server/quotes.mjs';
+
+function quotesApiPlugin() {
+  const readQuotes = quoteReader();
+  const middleware = async (req, res, next) => {
+    const pathname = req.url?.split('?')[0];
+    if (pathname !== '/api/quotes') {
+      next();
+      return;
+    }
+    if (req.method !== 'GET') {
+      res.statusCode = 405;
+      res.setHeader('Allow', 'GET');
+      res.end();
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    const result = await readQuotes();
+    res.statusCode = result ? 200 : 503;
+    res.end(JSON.stringify(result ?? { available: false }));
+  };
+
+  return {
+    name: 'night-desk-quotes-api',
+    configureServer(server) {
+      server.middlewares.use(middleware);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use(middleware);
+    },
+  };
+}
 
 export default defineConfig({
   base: './',
+  plugins: [quotesApiPlugin()],
   build: {
     emptyOutDir: false,
     rollupOptions: {
