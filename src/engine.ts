@@ -41,6 +41,16 @@ export interface Snapshot {
   settled: boolean
 }
 
+export interface HoldingStats {
+  symbol: SymbolId
+  quantity: number
+  averageCost: number
+  currentPrice: number
+  marketValue: number
+  unrealizedPnl: number
+  returnPercent: number
+}
+
 export const QUOTE_FRESH_MS = 15_000
 export const ORDER_TIMEOUT_MS = 15_000
 const HISTORY_LIMIT = 180
@@ -244,6 +254,68 @@ export class TradingEngine {
       halted: Array.from(this.halted),
       settled: this.settled,
     }
+  }
+}
+
+/** Computes moving weighted-average cost, current mark, unrealized PnL, and return %. */
+export function holdingStats(account: Snapshot, symbol: SymbolId, markPrice?: number): HoldingStats | undefined {
+  const quantity = account.positions[symbol]
+  if (!Number.isSafeInteger(quantity) || quantity <= 0) return undefined
+
+  const price = markPrice ?? account.quotes[symbol]?.price
+  if (price === undefined || !Number.isFinite(price) || price <= 0) return undefined
+
+  const filled = account.orders
+    .filter(
+      order => order.symbol === symbol
+        && order.status === 'filled'
+        && Number.isSafeInteger(order.quantity) && order.quantity > 0
+        && order.fillPrice !== undefined && Number.isFinite(order.fillPrice) && order.fillPrice > 0,
+    )
+    .sort((a, b) => (a.fillTime ?? a.submittedAt) - (b.fillTime ?? b.submittedAt))
+
+  let shares = 0n
+  let costUnits = 0n
+  for (const order of filled) {
+    const qty = BigInt(order.quantity)
+    if (order.side === 'buy') {
+      costUnits += toUnits(order.fillPrice!) * qty
+      shares += qty
+    } else if (qty >= shares) {
+      shares = 0n
+      costUnits = 0n
+    } else {
+      const remaining = shares - qty
+      costUnits = (costUnits * remaining + shares / 2n) / shares
+      shares = remaining
+    }
+  }
+
+  const qtyBig = BigInt(quantity)
+  let totalCostUnits: bigint
+  if (shares <= 0n) {
+    totalCostUnits = toUnits(price) * qtyBig
+  } else if (shares !== qtyBig) {
+    totalCostUnits = (costUnits * qtyBig + shares / 2n) / shares
+  } else {
+    totalCostUnits = costUnits
+  }
+
+  const marketValueUnits = toUnits(price) * qtyBig
+  const unrealizedUnits = marketValueUnits - totalCostUnits
+  const averageCost = inDollars(totalCostUnits) / quantity
+  const marketValue = inDollars(marketValueUnits)
+  const unrealizedPnl = inDollars(unrealizedUnits)
+  const returnPercent = totalCostUnits > 0n ? (Number(unrealizedUnits) / Number(totalCostUnits)) * 100 : 0
+
+  return {
+    symbol,
+    quantity,
+    averageCost,
+    currentPrice: price,
+    marketValue,
+    unrealizedPnl,
+    returnPercent,
   }
 }
 

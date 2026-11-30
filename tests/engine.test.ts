@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { ORDER_TIMEOUT_MS, QUOTE_FRESH_MS, SYMBOLS, TradingEngine, practiceTicks } from '../src/engine.ts'
+import { ORDER_TIMEOUT_MS, QUOTE_FRESH_MS, SYMBOLS, TradingEngine, holdingStats, practiceTicks } from '../src/engine.ts'
 import type { Side, SymbolId, Tick } from '../src/engine.ts'
 
 const START = Date.UTC(2026, 0, 5, 15)
@@ -179,4 +179,51 @@ test('練習行情可重現、跨週期連續，各檔保存最近走勢', () =>
     assert.ok(new Set(path.map(tick => tick.price)).size > 40)
   }
   assert.equal(orders.length, 0)
+})
+
+test('holdingStats 依加權移動平均計算成本價、現價、未實現損益與報酬率', () => {
+  const engine = new TradingEngine()
+  trade(engine, 0, 100)
+  assert.equal(holdingStats(engine.snapshot(), 'AAPL'), undefined)
+
+  order(engine, 'b1', 'buy', 10, 1)
+  trade(engine, 2, 100)
+  order(engine, 'b2', 'buy', 10, 3)
+  trade(engine, 4, 110)
+
+  const mid = holdingStats(engine.snapshot(), 'AAPL')
+  assert.ok(mid)
+  assert.equal(mid.quantity, 20)
+  assert.equal(mid.averageCost, 105)
+  assert.equal(mid.currentPrice, 110)
+  assert.equal(mid.marketValue, 2200)
+  assert.equal(mid.unrealizedPnl, 100)
+  assert.ok(Math.abs(mid.returnPercent - (100 / 2100) * 100) < 0.0001)
+
+  // Partial sell preserves average cost ($105) on remaining shares
+  order(engine, 's1', 'sell', 5, 5)
+  trade(engine, 6, 120)
+  const afterPartial = holdingStats(engine.snapshot(), 'AAPL')
+  assert.ok(afterPartial)
+  assert.equal(afterPartial.quantity, 15)
+  assert.equal(afterPartial.averageCost, 105)
+  assert.equal(afterPartial.currentPrice, 120)
+  assert.equal(afterPartial.unrealizedPnl, 225)
+  assert.ok(Math.abs(afterPartial.returnPercent - 14.2857) < 0.01)
+
+  // Full close and reopen resets cost basis cleanly
+  order(engine, 's2', 'sell', 15, 7)
+  trade(engine, 8, 125)
+  assert.equal(holdingStats(engine.snapshot(), 'AAPL'), undefined)
+
+  order(engine, 'b3', 'buy', 4, 9)
+  trade(engine, 10, 130)
+  trade(engine, 11, 117)
+  const reopened = holdingStats(engine.snapshot(), 'AAPL')
+  assert.ok(reopened)
+  assert.equal(reopened.quantity, 4)
+  assert.equal(reopened.averageCost, 130)
+  assert.equal(reopened.currentPrice, 117)
+  assert.equal(reopened.unrealizedPnl, -52)
+  assert.equal(reopened.returnPercent, -10)
 })

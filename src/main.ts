@@ -1,6 +1,6 @@
 import { createRoom } from './room';
 import type { RoomTarget } from './room';
-import { TradingEngine, SYMBOLS, QUOTE_FRESH_MS } from './engine';
+import { TradingEngine, SYMBOLS, QUOTE_FRESH_MS, holdingStats } from './engine';
 import type { Order, Side, Snapshot, SymbolId } from './engine';
 import { getLiveStatus, LiveClient } from './live';
 import type { LiveStatus, LivePhase } from './live';
@@ -494,6 +494,47 @@ function renderComedyHud(account: Snapshot | undefined) {
   });
 }
 
+function pnlClass(value: number): string {
+  return value > 0 ? 'up' : value < 0 ? 'down' : '';
+}
+
+function buildHoldingsTable(account: Snapshot): HTMLElement {
+  const table = node('div', '', 'holdings-table');
+  const head = node('div', '', 'holdings-head');
+  for (const label of ['標的 / 股數', '成本價', '現價', '未實現損益', '報酬率']) {
+    head.append(node('span', label));
+  }
+  table.append(head);
+
+  const held = SYMBOLS.filter(s => account.positions[s] > 0);
+  for (const symbol of held) {
+    const qty = account.positions[symbol];
+    const mark = displayedQuote(account, symbol)?.price ?? account.quotes[symbol]?.price;
+    const hs = holdingStats(account, symbol, mark);
+    const cls = hs ? pnlClass(hs.unrealizedPnl) : '';
+
+    const row = node('div', '', 'holding-row');
+    const main = node('div', '', 'holding-main');
+    main.append(
+      node('strong', symbol),
+      node('small', `${qty} 股 · 市值 ${money(hs?.marketValue)}`),
+    );
+
+    const costCell = node('span', money(hs?.averageCost), 'holding-num');
+    costCell.dataset.label = '成本價';
+    const markCell = node('span', money(hs?.currentPrice), 'holding-num');
+    markCell.dataset.label = '現價';
+    const pnlCell = node('span', hs ? signed(hs.unrealizedPnl) : '—', `holding-num ${cls}`.trim());
+    pnlCell.dataset.label = '未實現損益';
+    const retCell = node('span', hs ? percent(hs.returnPercent) : '—', `holding-num ${cls}`.trim());
+    retCell.dataset.label = '報酬率';
+
+    row.append(main, costCell, markCell, pnlCell, retCell);
+    table.append(row);
+  }
+  return table;
+}
+
 function render() {
   const account = current();
   const quotes: Record<string, NonNullable<ReturnType<typeof displayedQuote>>> = {};
@@ -532,6 +573,14 @@ function render() {
   get('holdings').textContent = money(account ? account.equity-account.cash : undefined);
   get('pnl').textContent = account ? signed(account.pnl) : '—';
   get('pnl').className = account?.pnl ? (account.pnl > 0 ? 'up' : 'down') : '';
+  const portHoldings = get('portfolio-holdings');
+  const held = account ? SYMBOLS.filter(s => account.positions[s] > 0) : [];
+  portHoldings.hidden = held.length === 0;
+  if (account && held.length > 0) {
+    portHoldings.replaceChildren(buildHoldingsTable(account));
+  } else {
+    portHoldings.replaceChildren();
+  }
   get('finish').firstChild!.textContent = account?.settled ? '本輪結算 ' : '結束本輪 ';
   get<HTMLButtonElement>('finish').disabled = !account || showingCloses();
   renderComedyHud(account);
@@ -940,7 +989,12 @@ function renderTerminal() {
     get('order-info').textContent = '走勢期間 '+closeHistory[0]!.date+' 至 '+latestClose().date+'（美東）· 可搭大樓電梯去台北街頭玩！';
     return;
   }
-  get('account-mini').textContent = `${sessionInfo.label} · 可用 ${money(account?.cash)} · 持有 ${account?.positions[stock] ?? '—'} 股`;
+  const heldQty = account?.positions[stock] ?? 0;
+  const hs = account && heldQty > 0 ? holdingStats(account, stock, quote?.price) : undefined;
+  const holdingSummary = hs
+    ? `持有 ${heldQty} 股 · 成本 ${money(hs.averageCost)} · 未實現 ${signed(hs.unrealizedPnl)} (${percent(hs.returnPercent)})`
+    : `持有 ${account?.positions[stock] ?? '—'} 股`;
+  get('account-mini').textContent = `${sessionInfo.label} · 可用 ${money(account?.cash)} · ${holdingSummary}`;
   const block=tradeBlock(account), order=account?.orders.find(o=>o.id===latestOrder);
   const submit = get<HTMLButtonElement>('submit-order');
   submit.textContent = '確認'+orderSide(side);
@@ -978,9 +1032,7 @@ function renderBook() {
   content.append(node('h3','持股','book-title'));
   const held = SYMBOLS.filter(s=>account.positions[s]>0);
   if (!held.length) content.append(node('p','目前沒有持股。','empty'));
-  for (const symbol of held) {
-    const row=node('div','','book-row'); row.append(node('strong',symbol),node('span',account.positions[symbol]+' 股 · '+money(account.positions[symbol]*(account.quotes[symbol]?.price??0)))); content.append(row);
-  }
+  else content.append(buildHoldingsTable(account));
   content.append(node('h3','委託與成交紀錄','book-title'));
   if (!account.orders.length) content.append(node('p','本輪尚未送出委託。','empty'));
   for (const order of [...account.orders].reverse()) {
