@@ -626,7 +626,7 @@ function openPanel(next: Panel) {
     },true)); content.append(buttons);
   }
   if (next === 'help') {
-    content.innerHTML = '<ol class="guide-list"><li>點擊畫面進入第一人稱視角。用 WASD 移動、滑鼠轉頭、按 F 鍵一鍵切換「沉浸式全螢幕」，Esc 釋放游標。</li><li>本系統會自動依美東時間切換「盤前 / 盤中 / 盤後 / 24H 夜盤」真實美股報價，僅在週末與美股假日顯示收盤價。</li><li>走近交易桌、同事 NPC、茶水間金牛祭壇、老闆高爾夫魚缸室或 43F 天台逃生門按 E 互動；桌邊還有木魚、濃縮咖啡、命運硬幣與 PANIC 清倉大紅鈕！</li><li>美股休市放假（或手動切至休假模式）時，右後方電梯會解鎖，按 E 即可離開大樓到台北信義街頭買珍奶、吃雞排、玩夾娃娃機！</li></ol>';
+    content.innerHTML = '<ol class="guide-list"><li>點擊畫面進入第一人稱視角。用 WASD 移動、滑鼠轉頭、按 F 鍵一鍵切換「沉浸式全螢幕」、按 Tab 鍵開關「我的帳本」，Esc 釋放游標。</li><li>本系統會自動依美東時間切換「盤前 / 盤中 / 盤後 / 24H 夜盤」真實美股報價，僅在週末與美股假日顯示收盤價。</li><li>走近交易桌、同事 NPC、茶水間金牛祭壇、老闆高爾夫魚缸室或 43F 天台逃生門按 E 互動；桌邊還有木魚、濃縮咖啡、命運硬幣與 PANIC 清倉大紅鈕！</li><li>美股休市放假（或手動切至休假模式）時，右後方電梯會解鎖，按 E 即可離開大樓到台北信義街頭買珍奶、吃雞排、玩夾娃娃機！</li></ol>';
   }
   if (next === 'mode') { showModes(); void refreshStatus(); }
 }
@@ -1096,9 +1096,22 @@ get('btn-back-floor').onclick=()=>handleInteract('floor-door');
 window.addEventListener('keydown', event => {
   const el = event.target;
   const isEditable = el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
-  if (event.code === 'KeyF' && !event.repeat && !isEditable && !dialog.open && !event.altKey && !event.metaKey && !event.ctrlKey) {
+  if (event.altKey || event.metaKey || event.ctrlKey || event.repeat) return;
+  if (event.code === 'KeyF' && !isEditable && !dialog.open) {
     event.preventDefault();
     toggleImmersive();
+    return;
+  }
+  if (event.code === 'Tab') {
+    if (panel === 'book' && dialog.open) {
+      event.preventDefault();
+      closePanel();
+    } else if (!dialog.open && !isEditable) {
+      event.preventDefault();
+      openPanel('book');
+      get('nav-book').classList.add('nav-active');
+      get('nav-floor').classList.remove('nav-active');
+    }
   }
 });
 
