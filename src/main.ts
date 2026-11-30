@@ -978,6 +978,9 @@ function renderNews() {
 
 function renderPkLeaderboard(standings: readonly CompetitorStanding[] = rivalLeague.standings(current(), liveMarks)) {
   if (panel !== 'pk') return;
+  // render() refreshes every second; remember scroll so the board doesn't jump back to the top.
+  const prevListScroll = content.querySelector<HTMLElement>('.pk-list')?.scrollTop ?? 0;
+  const prevDialogScroll = dialog.scrollTop;
   content.replaceChildren();
   content.append(
     node(
@@ -1045,6 +1048,8 @@ function renderPkLeaderboard(standings: readonly CompetitorStanding[] = rivalLea
     action('繼續操盤 PK (Shift)', closePanel, true),
   );
   content.append(buttons);
+  list.scrollTop = prevListScroll;
+  dialog.scrollTop = prevDialogScroll;
 }
 
 function openPanel(next: Panel) {
