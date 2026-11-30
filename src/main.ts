@@ -414,6 +414,7 @@ try {
 } catch (error) { get('fallback').hidden=false; console.error('3D room unavailable',error); }
 render();
 window.setInterval(()=>{
+  if (mode==='closes') return;
   if (mode==='practice' && !practice.snapshot().settled) {
     const now=Date.now(); for (const tick of practiceTicks(step++,now,practiceBasis)) practice.tick(tick,now);
   }

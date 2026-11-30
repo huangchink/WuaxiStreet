@@ -146,7 +146,8 @@ function paintDisplay(canvas: HTMLCanvasElement, slot: number, quotes: Record<st
   label('US  /  USD', w - 90, 20, 13, color);
   if (q?.referenceOnly) {
     label(ticker, 26, 112, 64, '#e7f3f2', true);
-    label('$' + q.price.toFixed(2), 24, 230, 92, color, true);
+    label('$' + q.price.toFixed(2), 24, 230, 68, color, true);
+    if (q.history && q.history.length > 1) plot(g, q.history, 350, 78, w - 380, 150, color);
     label((q.marketDate || 'DATE UNAVAILABLE') + '   /   US EASTERN', 26, 293, 25, '#c1d3da');
     g.fillStyle = '#20343f'; g.fillRect(0, h - 48, w, 1);
     label(q.source || 'US EQUITIES', 26, h - 21, 14, color);
