@@ -498,6 +498,10 @@ function displayedQuote(account: Snapshot | undefined, symbol: SymbolId) {
   }
   const tick = account?.quotes[symbol];
   const uq = latestUpstreamQuotes?.[symbol];
+  if (mode === 'auto' && !uq && info) {
+    return { price: info.price, time: 0, history: [], change: info.changePct,
+      referenceOnly: false, marketDate: '', source: 'CATALOG' };
+  }
   if (!tick) {
     const fallbackPrice = liveMarks[symbol] ?? uq?.price ?? info?.price;
     if (fallbackPrice === undefined) return undefined;
@@ -523,7 +527,7 @@ function displayedQuote(account: Snapshot | undefined, symbol: SymbolId) {
         : sessionInfo.session === 'post'
           ? 'AFTER-HOURS'
           : '24H OVERNIGHT';
-  return {...tick, history, change:changeFor(account,symbol), referenceOnly:false, marketDate:'', source: label};
+  return {...tick, time: mode === 'auto' && uq ? uq.marketTime : tick.time, history, change:changeFor(account,symbol), referenceOnly:false, marketDate:'', source: label};
 }
 
 function buildNpcStates(account: Snapshot | undefined, standings?: readonly CompetitorStanding[]): Record<NpcId, NpcState> {
@@ -884,11 +888,17 @@ function render() {
   get('quote-time').textContent = reference ? latestClose().date+' 美東' : last ? clock(last) : '— ET';
   get('watch-columns').textContent = reference ? '收盤價 / 較上筆收盤' : sessionInfo.session === 'regular' ? '即時成交 / 漲跌幅' : `${sessionInfo.label} / 較收盤`;
   get('watch-series').textContent = reference ? '近 '+closeHistory.length+' 筆收盤' : `${sessionInfo.label}走勢`;
+  const waitingForFeed = mode === 'auto' && !reference && !lastQuotesSuccessAt;
+  if (waitingForFeed) {
+    get('quote-time').textContent = '等待行情連線';
+    get('watch-columns').textContent = '名錄參考價 / 漲跌幅';
+    get('watch-series').textContent = '名錄快照';
+  }
   const link=get<HTMLAnchorElement>('close-source');
   link.hidden=!reference;
   link.href=closesFromFeed?'https://finance.yahoo.com':'https://www.financecharts.com/compare/NVDA%2CAAPL%2CMSFT/summary/price';
   get('mode-label').textContent = marketInfo();
-  get('feed-name').textContent = reference ? '休市收盤價' : source();
+  get('feed-name').textContent = reference ? '休市收盤價' : waitingForFeed ? '名錄快照' : source();
   get('equity').textContent = money(account?.equity);
   get('cash').textContent = money(account?.cash);
   get('holdings').textContent = money(account ? account.equity-account.cash : undefined);
@@ -1493,7 +1503,7 @@ function renderTerminal() {
   const rankTag = info ? (info.kind === 'etf' ? ` [ETF #${info.rank}]` : ` [市值 #${info.rank}]`) : '';
   get('instrument-name').textContent = stock + ' / ' + companyName(stock) + rankTag;
   get('instrument-price').textContent = money(quote?.price);
-  const meta = get('instrument-meta'); meta.replaceChildren(node('span',change === undefined ? '—' : percent(change),(change ?? 0)>=0?'up':'down'),node('small',quote ? reference ? quote.marketDate+' 美東' : clock(quote.time) : '等待報價'));
+  const meta = get('instrument-meta'); meta.replaceChildren(node('span',change === undefined ? '—' : percent(change),(change ?? 0)>=0?'up':'down'),node('small',quote ? reference ? quote.marketDate+' 美東' : quote.time ? clock(quote.time) : '名錄參考價' : '等待報價'));
   const chart=get<HTMLCanvasElement>('chart');
   chart.setAttribute('aria-label',reference?'近五筆正常時段收盤價走勢':'美股即時報價走勢');
   draw(chart,quote?.history??[],(change??0)>=0,true);
