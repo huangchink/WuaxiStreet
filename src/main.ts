@@ -1,3 +1,4 @@
+import { boardGroups, boardSymbols, marketRows } from './market-board';
 import { createRoom } from './room';
 import type { RaidEvent, RoomTarget, WeaponId } from './room';
 import { TradingEngine, SYMBOLS, QUOTE_FRESH_MS, holdingStats } from './engine';
@@ -28,7 +29,7 @@ import {
 import type { InteractId, NpcId, NpcState, SceneId } from './comedy';
 import { SoundBoard } from './sfx';
 
-type Panel = 'terminal' | 'book' | 'finish' | 'summary' | 'help' | 'mode' | 'fortune' | 'outing' | 'news' | 'pk';
+type Panel = 'terminal' | 'book' | 'finish' | 'summary' | 'help' | 'mode' | 'fortune' | 'outing' | 'news' | 'pk' | 'wall';
 type Mode = 'auto' | 'holiday' | 'live';
 
 interface UpstreamQuote {
@@ -99,6 +100,9 @@ let mode: Mode = 'auto';
 let panel: Panel | null = null;
 let stock: SymbolId = 'AAPL';
 let side: Side = 'buy';
+let boardRows = marketRows();
+let boardFeed: Record<string, UpstreamQuote> = {};
+let boardNeedsPaint = true;
 let room: ReturnType<typeof createRoom> | undefined;
 let liveStatus: LiveStatus | undefined;
 let livePhase: LivePhase = 'idle';
@@ -243,7 +247,7 @@ function applyAutoQuotes(data: QuotesResponse) {
 
   latestUpstreamQuotes = { ...(latestUpstreamQuotes ?? {}), ...quotes };
   for (const [sym, q] of Object.entries(quotes)) {
-    if (q && Number.isFinite(q.price) && q.price > 0) {
+    if (!sym.startsWith('^') && q && Number.isFinite(q.price) && q.price > 0) {
       liveMarks[sym] = q.price;
     }
   }
@@ -256,7 +260,7 @@ function applyAutoQuotes(data: QuotesResponse) {
     return;
   }
 
-  const quoteEntries = Object.entries(quotes).filter(([, q]) => q && Number.isFinite(q.price) && q.price > 0);
+  const quoteEntries = Object.entries(quotes).filter(([symbol, q]) => !symbol.startsWith('^') && q && Number.isFinite(q.price) && q.price > 0);
   if (!autoSeeded) {
     autoEngine = new TradingEngine();
     anchor.auto = {};
@@ -292,12 +296,13 @@ function applyAutoQuotes(data: QuotesResponse) {
 }
 
 async function pollQuotes() {
-  if (document.hidden || mode === 'live') return;
+  if (document.hidden) return;
   try {
     const account = current();
     const extra = Array.from(
       new Set<string>([
         stock,
+        ...boardSymbols,
         ...heldSymbols(account),
         ...Array.from(subscribedSymbols),
       ]),
@@ -307,7 +312,18 @@ async function pollQuotes() {
     if (!res.ok) return;
     const data = (await res.json()) as QuotesResponse;
     if (!data?.available) return;
-    applyAutoQuotes(data);
+    for (const symbol of boardSymbols) {
+      const quote = data.quotes?.[symbol];
+      if (quote && Number.isFinite(quote.price) && quote.price > 0 && Number.isFinite(quote.changePercent)
+          && quote.marketTime >= (boardFeed[symbol]?.marketTime ?? 0)) boardFeed[symbol] = quote;
+    }
+    const nextRows = marketRows(boardFeed);
+    if (JSON.stringify(nextRows) !== JSON.stringify(boardRows)) {
+      boardRows = nextRows;
+      boardNeedsPaint = true;
+      if (panel === 'wall') renderWall();
+    }
+    if (mode !== 'live') applyAutoQuotes(data);
     render();
   } catch {
     /* Keep existing market marks until upstream quote feed recovers. */
@@ -859,6 +875,10 @@ function render() {
     hudChg.textContent = change === undefined ? '—' : percent(change);
     hudChg.className = change === undefined ? '' : change >= 0 ? 'up' : 'down';
   }
+  if (room && boardNeedsPaint) {
+    room.setMarketBoard(boardRows);
+    boardNeedsPaint = false;
+  }
   room?.setQuotes(quotes,stock);
   const reference = showingCloses();
   get('quote-time').textContent = reference ? latestClose().date+' 美東' : last ? clock(last) : '— ET';
@@ -902,6 +922,7 @@ dialog.addEventListener('click', event => { if (event.target === dialog) closePa
 get('close').onclick = closePanel;
 
 const headings: Record<Panel, [string, string]> = {
+  wall: ['MARKET MONITOR','美股行情巨幕'],
   terminal: ['ORDER TERMINAL','交易終端'],
   book: ['LEDGER','我的帳本'],
   finish: ['END OF SHIFT','結束本輪交易？'],
@@ -917,6 +938,23 @@ const headings: Record<Panel, [string, string]> = {
 function action(label: string, fn:()=>void, primary=false) {
   const b = node('button',label,primary?'primary':'secondary') as HTMLButtonElement;
   b.onclick = fn; return b;
+}
+
+function renderWall() {
+  const grid = node('div', '', 'market-wall');
+  boardGroups.forEach((title, col) => {
+    const section = node('section', '');
+    section.append(node('h3', title));
+    for (const r of boardRows.slice(col * 5, col * 5 + 5)) {
+      const item = node('div', '', 'wall-row');
+      item.append(node('strong', r.rank ? r.rank + '  ' + r.symbol : r.name), node('b', r.value),
+        node('span', r.rank ? r.name : r.symbol), node('span', r.percent, r.up ? 'up' : 'down'),
+        node('small', r.stamp));
+      section.append(item);
+    }
+    grid.append(section);
+  });
+  content.replaceChildren(grid, node('p', 'Yahoo Finance · 美股以美元計，指數以點計。前十名依遊戲市值名錄，同公司取一檔。報價時間皆為美東時間。', 'wall-note'));
 }
 
 function renderFortune() {
@@ -1061,6 +1099,7 @@ function openPanel(next: Panel) {
   if (next === 'terminal') setupTerminal();
   if (next === 'book' || next === 'summary') renderBook();
   if (next === 'fortune') renderFortune();
+  if (next === 'wall') renderWall();
   if (next === 'news') renderNews();
   if (next === 'pk') renderPkLeaderboard();
   if (next === 'outing') {
@@ -1213,6 +1252,7 @@ function handleInteract(id: InteractId) {
     case 'terminal':
       openPanel('terminal');
       return;
+    case 'market-board': openPanel('wall'); return;
     case 'woodfish':
       stats.woodfishHits += 1;
       sfx.play('woodfish');
@@ -1627,6 +1667,7 @@ get('btn-pk').onclick=()=>openPanel('pk');
 get('btn-wpn-pistol').onclick=()=>equipWeapon('pistol', true);
 get('btn-wpn-knife').onclick=()=>equipWeapon('knife', true);
 get('btn-wpn-fire').onclick=()=>performAttack();
+get('btn-board').onclick=()=>openPanel('wall');
 get('btn-tv').onclick=()=>handleInteract('tv-news');
 get('btn-woodfish').onclick=()=>handleInteract('woodfish');
 get('btn-coffee').onclick=()=>handleInteract('coffee');
@@ -1712,6 +1753,12 @@ try {
 render();
 void pollQuotes();
 window.setInterval(() => { void pollQuotes(); }, 3500);
+window.setInterval(() => {
+  if (!document.hidden && activeScene === 'floor' && !dialog.open) {
+    npcVariants.buffett++;
+    render();
+  }
+}, 16000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void pollQuotes(); });
 
 window.setInterval(()=>{
@@ -1730,7 +1777,7 @@ window.setInterval(()=>{
         lastAutoTickTime = tickTime;
         autoEngine.setMarket('open', tickTime);
         for (const [symbol, q] of Object.entries(latestUpstreamQuotes)) {
-          if (q && Number.isFinite(q.price) && q.price > 0) {
+          if (!symbol.startsWith('^') && q && Number.isFinite(q.price) && q.price > 0) {
             autoEngine.tick({ symbol, price: q.price, time: tickTime }, tickTime);
           }
         }

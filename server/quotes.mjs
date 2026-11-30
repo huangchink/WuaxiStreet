@@ -139,7 +139,7 @@ export function quoteReader({ request = fetch, clock = Date.now, ttlMs = 3500 } 
   const pendingByKey = new Map();
 
   async function fetchSymbolChart(symbol, sessionInfo) {
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=2m&includePrePost=true&range=5d`;
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=2m&includePrePost=true&range=5d`;
     const res = await request(url, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
       signal: AbortSignal.timeout(6500),
@@ -219,7 +219,7 @@ export function quoteReader({ request = fetch, clock = Date.now, ttlMs = 3500 } 
     const extras = Array.isArray(extraSymbols)
       ? extraSymbols
           .map(s => (typeof s === 'string' ? s.trim().toUpperCase() : ''))
-          .filter(s => /^[A-Z][A-Z0-9.-]{0,9}$/.test(s))
+          .filter(s => /^[A-Z][A-Z0-9.-]{0,9}$/.test(s) || ['^GSPC', '^IXIC', '^SOX'].includes(s))
       : [];
     const requested = [...new Set([...SYMBOLS, ...extras])].slice(0, 48);
     const now = clock();

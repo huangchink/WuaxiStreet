@@ -459,6 +459,14 @@ function createNpcRig(
   root.add(head);
   kit.box(0, 0, 0, 0.26, 0.28, 0.26, skinMat, 0, 0, 0, head);
   kit.box(0, 0.12, -0.01, 0.28, 0.11, 0.28, hairMat, 0, 0, 0, head);
+  if (id === 'banini') {
+    // Layer the back and side locks on the head so they follow her gaze.
+    kit.box(0, -0.16, -0.14, 0.31, 0.60, 0.12, hairMat, 0, 0.08, 0, head);
+    for (const side of [-1, 1]) {
+      kit.box(side * 0.14, -0.12, -0.015, 0.074, 0.52, 0.22, hairMat, 0, 0, side * 0.055, head);
+      kit.box(side * 0.16, -0.18, 0.092, 0.055, 0.42, 0.065, hairMat, 0, -0.12, side * 0.09, head);
+    }
+  }
   kit.box(-0.06, 0.01, 0.135, 0.032, 0.032, 0.01, eyeMat, 0, 0, 0, head);
   kit.box(0.06, 0.01, 0.135, 0.032, 0.032, 0.01, eyeMat, 0, 0, 0, head);
   if (options.glasses) {
@@ -583,38 +591,42 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
   // =========================================================================
   const floor = groups.floor;
 
-  // Extended spacious room shell around original core (z = -4.72 stays front window)
   const floorColors = [0x565652, 0x5e5c56, 0x545450, 0x605d56].map(v => kit.material(v, 0.83));
-  kit.box(0, -0.12, 3.6, 22.8, 0.21, 17.0, matte, 0, 0, 0, floor);
+  kit.box(0, -0.12, -0.9, 22.8, 0.21, 26.0, matte, 0, 0, 0, floor);
   for (let i = 0; i < 82; i++) {
     const x = -11.05 + i * 0.273;
-    for (let j = -1; j <= 7; j++) {
+    for (let j = -4; j <= 7; j++) {
       const z = -4.67 + j * 2.42 + (i % 3) * 0.78;
-      if (z > 11.85 || z < -5.2) continue;
+      if (z > 11.85 || z < -14.1) continue;
       kit.box(x, -0.006, z, 0.269, 0.019, 2.413, floorColors[(i + j + 5) % 4], 0, 0, 0, floor);
     }
   }
   // Ceiling, Back Wall (z = 11.9), East Wall (x = 11.2), West Window Sill & Mullions (x = -11.2)
-  kit.box(0, 3.7, 3.6, 22.8, 0.18, 16.8, darkWall, 0, 0, 0, floor);
+  kit.box(0, 3.7, -0.9, 22.8, 0.18, 25.8, darkWall, 0, 0, 0, floor);
   kit.box(0, 1.82, 11.9, 22.6, 3.64, 0.18, darkWall, 0, 0, 0, floor);
-  kit.box(11.2, 1.82, 3.6, 0.16, 3.64, 16.8, darkWall, 0, 0, 0, floor);
-  kit.box(-11.2, 0.22, 3.6, 0.17, 0.44, 16.7, darkWall, 0, 0, 0, floor);
-  kit.box(-11.19, 0.445, 3.6, 0.24, 0.055, 16.7, iron, 0, 0, 0, floor);
-  kit.box(0, 0.22, -4.72, 22.4, 0.44, 0.17, darkWall, 0, 0, 0, floor);
-  kit.box(0, 0.445, -4.69, 22.4, 0.055, 0.26, iron, 0, 0, 0, floor);
-  kit.box(0, 3.42, -4.7, 22.4, 0.046, 0.1, windowSeal, 0, 0, 0, floor);
+  kit.box(11.2, 1.82, -0.9, 0.16, 3.64, 25.8, darkWall, 0, 0, 0, floor);
+  kit.box(-11.2, 0.22, -0.9, 0.17, 0.44, 25.7, darkWall, 0, 0, 0, floor);
+  kit.box(-11.19, 0.445, -0.9, 0.24, 0.055, 25.7, iron, 0, 0, 0, floor);
+  kit.box(0, 0.22, -13.72, 22.4, 0.44, 0.17, darkWall, 0, 0, 0, floor);
+  kit.box(0, 0.445, -13.69, 22.4, 0.055, 0.26, iron, 0, 0, 0, floor);
+  kit.box(0, 3.42, -13.7, 22.4, 0.046, 0.1, windowSeal, 0, 0, 0, floor);
   for (let i = -7; i <= 7; i++) {
     const x = i * 1.55;
     if (Math.abs(x) > 11.15) continue;
-    kit.box(x, 2.02, -4.72, 0.075, 3.2, 0.13, windowSeal, 0, 0, 0, floor);
-    kit.box(x - 0.026, 2.02, -4.648, 0.012, 3.2, 0.012, paleIron, 0, 0, 0, floor);
+    kit.box(x, 2.02, -13.72, 0.075, 3.2, 0.13, windowSeal, 0, 0, 0, floor);
+    kit.box(x - 0.026, 2.02, -13.648, 0.012, 3.2, 0.012, paleIron, 0, 0, 0, floor);
   }
-  for (let z = -4.72; z < 11.95; z += 1.66) {
+  for (let z = -13.72; z < 11.95; z += 1.66) {
     kit.box(-11.2, 2.02, z, 0.14, 3.2, 0.075, windowSeal, 0, 0, 0, floor);
   }
   for (const x of [-8.4, -4.2, 0, 4.2, 8.4]) {
-    kit.box(x, 3.47, 3.5, 0.16, 0.07, 15.0, black, 0, 0, 0, floor);
-    kit.box(x, 3.426, 3.5, 0.075, 0.016, 14.85, warmWhite, 0, 0, 0, floor);
+    kit.box(x, 3.47, -1.0, 0.16, 0.07, 24.0, black, 0, 0, 0, floor);
+    kit.box(x, 3.426, -1.0, 0.075, 0.016, 23.85, warmWhite, 0, 0, 0, floor);
+  }
+
+  spots.push({ id: 'market-board', label: '放大行情巨幕', scene: 'floor', x: 0, y: 1.8, z: -13.43, radius: 4.8 });
+  for (const x of [-2.2, 2.2]) {
+    kit.box(x, 3.38, -4.57, 0.04, 0.64, 0.04, iron, 0, 0, 0, floor);
   }
 
   // Main terminal interactable (original workstation center)

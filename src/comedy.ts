@@ -12,6 +12,7 @@ export type InteractId =
   | 'altar'
   | 'espresso'
   | 'shredder'
+  | 'market-board'
   | 'tv-news'
   | 'weapon-rack'
   | 'rooftop-door'
@@ -405,6 +406,9 @@ export function getNpcReaction(id: NpcId, context: NpcContext): NpcState {
       mood: 'happy',
       prop: 'clipboard',
       line: pickLine([
+        '他奶奶的all就對了',
+        '買高股息會睡公園',
+        '買主動式etf必定賠錢',
         '別再畫 K 線了！All-in VTI + VOO + VEA 買下全世界大盤、死抱不賣，主動選股 90% 都會輸給指數！',
         '按 Shift 看看戰績榜吧，巴逆逆天天追妖股衝進衝出只會幫券商打工，買大盤 ETF 才能安心睡覺！',
         '連巴菲特都建議散戶買低成本 S&P 500 ETF (VOO/SPY)，還不把你手上的妖股換成大盤？',
@@ -420,9 +424,11 @@ export function getNpcReaction(id: NpcId, context: NpcContext): NpcState {
       mood: 'happy',
       prop: 'can',
       line: pickLine([
-        '來罐冰櫻桃可口可樂吧！我全倉買進蘋果 AAPL、美國運通 AXP、可口可樂 KO、美銀 BAC 等波克夏前十大，根本懶得看盤！',
-        '別人恐懼我貪婪，別人追妖股被散戶衝進來尋仇時，我在這喝可樂等收股息！',
-        '年輕人，市值前 3,000 檔挑有護城河的買進就對了，我們波克夏前十大持倉已經穩坐排行榜囉。',
+        '遇到優秀企業，又有出色的人經營，我們最喜歡的持有期限是永久。〔1988 股東信意譯〕',
+        '如果不願意持有一檔股票十年，連持有十分鐘都不該考慮。〔1996 股東信意譯〕',
+        '一家企業再出色，買入價也可能太高。〔1996 股東信意譯〕',
+        '長期而言，搭上哪一艘船，比你划船的技巧更重要。〔1985 股東信意譯〕',
+        '能力圈有多大並不重要，知道它的邊界才是要緊的事。〔1996 股東信意譯〕',
       ], variant),
     }
   }

@@ -1,3 +1,4 @@
+import { paintMarketBoard, type MarketRows } from './market-board.ts';
 import * as THREE from 'three';
 import type { InteractId, NpcId, NpcState, SceneId } from './comedy.ts';
 import { buildComedyWorlds, paintRaiderBubble } from './world.ts';
@@ -593,6 +594,12 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   const teal = unlit(0x8dd4bb);
   const warmWhite = unlit(0xf5d9af);
 
+  const boardCanvas = canvasOf(2048, 630);
+  const boardMap = texture(boardCanvas);
+  batchBox(0, 1.82, -13.56, 12.7, 3.40, .14, black);
+  mesh(new THREE.PlaneGeometry(12.5, 3.29), keep(new THREE.MeshBasicMaterial({ map: boardMap })),
+    0, 1.82, -13.47, floorGroup);
+
   // Main Desk top, flush modesty panel, underframe and two rectangular steel legs.
   batchBox(-.07, .775, -.98, 3.36, .083, 1.27, walnut);
   batchBox(-.07, .726, -.98, 3.32, .025, 1.245, deskEdge);
@@ -926,7 +933,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
 
   function canStand(x: number, z: number): boolean {
     if (currentScene === 'floor') {
-      if (x < -10.78 || x > 10.78 || z < -4.34 || z > 11.48) return false;
+      if (x < -10.78 || x > 10.78 || z < -13.28 || z > 11.48) return false;
       // Main desk
       if (x > -1.92 && x < 1.78 && z > -1.80 && z < -.15) return false;
       // Printer credenza
@@ -1244,6 +1251,11 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   let latest: Record<string, Quote> = {};
   const histories: Record<string, number[]> = {};
   return {
+    setMarketBoard(rows: MarketRows) {
+      paintMarketBoard(boardCanvas, rows);
+      boardMap.needsUpdate = true;
+      dirty = true;
+    },
     setQuotes(quotes: Record<string, Quote>, selected: string) {
       for (const [ticker, q] of Object.entries(quotes)) {
         if (q.referenceOnly) { histories[ticker] = []; continue; }

@@ -1,3 +1,4 @@
+import { boardSymbols, marketRows } from '../src/market-board.ts'
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import {
@@ -304,4 +305,32 @@ test('金牛靈籤、命運硬幣與夾娃娃機在隨機邊界下運作正常',
   assert.equal(drawClawPrize(() => 0.3).kind, 'kuaikuai')
   assert.equal(drawClawPrize(() => 0.6).kind, 'air')
   assert.equal(drawClawPrize(() => 0.95).kind, 'egg')
+})
+
+
+test('行情巨幕同時列出十家公司、TSM 與三個指數，逐檔顯示來源時間和點數', () => {
+  assert.equal(new Set(boardSymbols).size, 14)
+  assert.deepEqual(boardSymbols.slice(10), ['TSM', '^GSPC', '^IXIC', '^SOX'])
+  const rows = marketRows({
+    '^IXIC': { price: 25001, changePercent: -0.25, marketTime: Date.parse('2026-11-30T15:00:00Z') },
+    TSM: { price: 100, changePercent: 5, marketTime: Date.parse('2026-11-25T20:00:00Z') },
+  })
+  assert.equal(rows.filter(r => r.rank).length, 10)
+  assert.equal(rows[10].stamp, '2026/11/27 收盤')
+  assert.equal(rows[10].value, '353.34')
+  assert.equal(rows[12].value, '25,001.00 點')
+  assert.equal(rows[12].percent, '-0.25%')
+  assert.match(rows[12].stamp, /11\/30.*10:00 ET/)
+})
+
+test('清流君保留指定三句，巴菲特五句股東信語錄依序循環', () => {
+  const line = (id: 'buffett' | 'qingliu', variant: number) =>
+    getNpcReaction(id, { mode: 'auto', scene: 'floor', variant }).line
+  assert.deepEqual([0, 1, 2].map(i => line('qingliu', i)), [
+    '他奶奶的all就對了', '買高股息會睡公園', '買主動式etf必定賠錢',
+  ])
+  const quotes = Array.from({ length: 5 }, (_, i) => line('buffett', i))
+  assert.equal(new Set(quotes).size, 5)
+  assert.ok(quotes.every(q => q.includes('股東信意譯')))
+  assert.equal(line('buffett', 5), quotes[0])
 })
