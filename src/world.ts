@@ -68,6 +68,21 @@ export interface NpcRig {
   lastKey: string;
 }
 
+export type WeaponId = 'none' | 'pistol' | 'knife';
+
+export interface RaiderRig {
+  rig: NpcRig;
+  name: string;
+  cry: string;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  state: 'inactive' | 'charging' | 'subdued';
+  subduedUntil: number;
+  nextHitAt: number;
+  hitFlashUntil: number;
+}
+
 export interface DynamicWorldHandles {
   groups: Record<SceneId, THREE.Group>;
   spots: InteractSpot[];
@@ -80,6 +95,10 @@ export interface DynamicWorldHandles {
   ahzhe: NpcRig;
   taipeiAhzhe: NpcRig;
   kai: NpcRig;
+  banini: NpcRig;
+  qingliu: NpcRig;
+  buffett: NpcRig;
+  raiders: RaiderRig[];
   senpai: NpcRig;
   silentSenpai: NpcRig;
   woodfishMallet: THREE.Group;
@@ -183,6 +202,50 @@ function paintNpcBubbleCanvas(canvas: HTMLCanvasElement, state: NpcState): void 
   g.fillStyle = '#f1f0eb';
   g.font = '23px "Microsoft JhengHei", "Segoe UI", sans-serif';
   wrapText(g, state.line, 18, 86, w - 36, 32, 3);
+}
+
+export function paintRaiderBubble(raider: RaiderRig, subdued = false): void {
+  const { rig, name, cry, hp, maxHp } = raider;
+  const g = rig.bubbleCanvas.getContext('2d')!;
+  const { width: w, height: h } = rig.bubbleCanvas;
+  const accent = subdued ? '#73d6aa' : '#ff4d45';
+
+  g.fillStyle = subdued ? '#111d18' : '#220b0c';
+  g.fillRect(0, 0, w, h);
+  g.strokeStyle = accent;
+  g.lineWidth = 6;
+  g.strokeRect(3, 3, w - 6, h - 6);
+
+  g.fillStyle = subdued ? '#172b22' : '#3d1112';
+  g.fillRect(6, 6, w - 12, 44);
+  g.fillStyle = subdued ? '#8ff0c3' : '#ff9a92';
+  g.font = 'bold 23px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  g.fillText(subdued ? `${name} · 已投降制服` : `💢 ${name}`, 18, 36);
+
+  // HP bar inside header right
+  const barW = 148;
+  const barX = w - barW - 18;
+  const ratio = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
+  g.fillStyle = '#0e0708';
+  g.fillRect(barX, 15, barW, 24);
+  g.fillStyle = ratio > 0.45 ? '#e8483c' : ratio > 0 ? '#ffa069' : '#73d6aa';
+  g.fillRect(barX + 2, 17, Math.round((barW - 4) * ratio), 20);
+  g.fillStyle = '#ffffff';
+  g.font = 'bold 14px Consolas, monospace';
+  g.fillText(`HP ${Math.max(0, Math.round(hp))}/${maxHp}`, barX + 10, 32);
+
+  g.fillStyle = '#f5f2ed';
+  g.font = '22px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  wrapText(
+    g,
+    subdued ? '「別打了別打了！我以後乖乖買大盤、絕不再融資歐印了嗚嗚…」' : cry,
+    18,
+    84,
+    w - 36,
+    31,
+    3,
+  );
+  rig.bubbleMap.needsUpdate = true;
 }
 
 function paintZhezheMemePoster(canvas: HTMLCanvasElement, img: HTMLImageElement | null): void {
@@ -1086,6 +1149,200 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     yOffset: 1.35,
   });
 
+  // Security Weapon Rack (2.95, 0, -2.85) — Pistol & Knife
+  kit.box(2.95, 0.56, -2.85, 1.18, 1.12, 0.38, iron, 0, 0, 0, floor);
+  kit.box(2.95, 1.14, -2.85, 1.24, 0.05, 0.42, brass, 0, 0, 0, floor);
+  kit.box(2.95, 0.94, -2.65, 1.06, 0.56, 0.03, shell, 0, 0, 0, floor);
+  // Display Pistol on rack left
+  kit.box(2.68, 0.96, -2.60, 0.24, 0.055, 0.045, black, 0, 0, 0, floor);
+  kit.box(2.60, 0.89, -2.60, 0.055, 0.11, 0.04, walnut, 0, 0, 0.2, floor);
+  // Display Knife on rack right
+  kit.box(3.18, 0.88, -2.60, 0.11, 0.035, 0.035, kit.material(0xb82e2a, 0.6), 0, 0, 0, floor);
+  kit.box(3.33, 0.95, -2.60, 0.26, 0.06, 0.015, paleIron, 0, 0, 0, floor);
+  const rackSign = kit.canvasOf(440, 120);
+  paintSignCanvas(rackSign, '🛡️ 交易室防暴武器架', '按 1 拿手槍 · 按 2 拿西瓜刀（按 E 切換）', '#ff8078', '#1b1113');
+  kit.mesh(
+    new THREE.PlaneGeometry(1.16, 0.31),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(rackSign), side: THREE.DoubleSide })),
+    2.95,
+    1.46,
+    -2.75,
+    floor,
+  );
+  spots.push({
+    id: 'weapon-rack',
+    label: '🛡️ 領取／切換防暴武器（手槍／西瓜刀）',
+    scene: 'floor',
+    x: 2.95,
+    y: 1.1,
+    z: -2.75,
+    radius: 2.6,
+  });
+
+  // Rival Workstation 1: 巴逆逆 (x = -5.6, z = 2.55) — Meme Stocks
+  kit.box(-5.6, 0.77, 2.55, 2.1, 0.07, 1.0, walnut, 0, 0, 0, floor);
+  kit.box(-6.45, 0.37, 2.55, 0.08, 0.72, 0.85, iron, 0, 0, 0, floor);
+  kit.box(-4.75, 0.37, 2.55, 0.08, 0.72, 0.85, iron, 0, 0, 0, floor);
+  for (const mx of [-6.0, -5.2]) {
+    kit.box(mx, 1.15, 2.24, 0.7, 0.44, 0.05, shell, 0, 0, 0, floor);
+    kit.mesh(new THREE.PlaneGeometry(0.64, 0.38), crimsonScreen, mx, 1.15, 2.27, floor);
+  }
+  const baniniSign = kit.canvasOf(512, 128);
+  paintSignCanvas(baniniSign, '⚡ 妖股反指標：巴逆逆', '5x 融資專買 GME · MSTR · SMCI', '#ff87a6', '#211119');
+  kit.mesh(
+    new THREE.PlaneGeometry(1.18, 0.29),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(baniniSign), side: THREE.DoubleSide })),
+    -5.6,
+    1.56,
+    2.25,
+    floor,
+  );
+  const banini = createNpcRig(kit, floor, 'banini', {
+    shirt: 0xc94a72,
+    pants: 0x1e242b,
+    skin: 0xf0c9b0,
+    hair: 0x3b2622,
+  });
+  banini.root.position.set(-5.6, 0, 3.35);
+  banini.root.rotation.y = Math.PI;
+  spots.push({
+    id: 'npc-banini',
+    label: '跟妖股反指標 巴逆逆 對話（PK 對手）',
+    scene: 'floor',
+    x: -5.6,
+    y: 1.4,
+    z: 3.35,
+    radius: 2.6,
+    anchor: banini.root,
+    yOffset: 1.4,
+  });
+
+  // Rival Workstation 2: 清流君 (x = -5.6, z = 6.05) — Pure Broad Market ETFs
+  const emeraldScreen = kit.unlit(0x5ec99a);
+  kit.box(-5.6, 0.77, 6.05, 2.1, 0.07, 1.0, walnut, 0, 0, 0, floor);
+  kit.box(-6.45, 0.37, 6.05, 0.08, 0.72, 0.85, iron, 0, 0, 0, floor);
+  kit.box(-4.75, 0.37, 6.05, 0.08, 0.72, 0.85, iron, 0, 0, 0, floor);
+  for (const mx of [-6.0, -5.2]) {
+    kit.box(mx, 1.15, 5.74, 0.7, 0.44, 0.05, shell, 0, 0, 0, floor);
+    kit.mesh(new THREE.PlaneGeometry(0.64, 0.38), emeraldScreen, mx, 1.15, 5.77, floor);
+  }
+  const qingliuSign = kit.canvasOf(512, 128);
+  paintSignCanvas(qingliuSign, '📊 指數化投資：清流君', 'All-in 大盤 VTI · VOO · VEA · QQQ', '#73d6aa', '#10211c');
+  kit.mesh(
+    new THREE.PlaneGeometry(1.18, 0.29),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(qingliuSign), side: THREE.DoubleSide })),
+    -5.6,
+    1.56,
+    5.75,
+    floor,
+  );
+  const qingliu = createNpcRig(kit, floor, 'qingliu', {
+    shirt: 0x356999,
+    pants: 0x1d252e,
+    skin: 0xebcab0,
+    hair: 0x202226,
+    glasses: true,
+    tie: 0x4db58e,
+  });
+  qingliu.root.position.set(-5.6, 0, 6.85);
+  qingliu.root.rotation.y = Math.PI;
+  spots.push({
+    id: 'npc-qingliu',
+    label: '聽指數量化教主 清流君 傳教大盤（PK 對手）',
+    scene: 'floor',
+    x: -5.6,
+    y: 1.4,
+    z: 6.85,
+    radius: 2.6,
+    anchor: qingliu.root,
+    yOffset: 1.4,
+  });
+
+  // Rival Workstation 3: 巴菲特 (x = -5.6, z = 9.35) — Berkshire Top 10 Full Allocation
+  kit.box(-5.6, 0.77, 9.35, 2.2, 0.08, 1.05, walnut, 0, 0, 0, floor);
+  kit.box(-5.6, 0.72, 9.35, 2.24, 0.03, 1.08, brass, 0, 0, 0, floor);
+  kit.box(-6.45, 0.37, 9.35, 0.08, 0.72, 0.85, iron, 0, 0, 0, floor);
+  kit.box(-4.75, 0.37, 9.35, 0.08, 0.72, 0.85, iron, 0, 0, 0, floor);
+  for (const mx of [-6.02, -5.18]) {
+    kit.box(mx, 1.15, 9.03, 0.72, 0.44, 0.05, shell, 0, 0, 0, floor);
+    kit.mesh(new THREE.PlaneGeometry(0.66, 0.38), kit.unlit(0xe5b95c), mx, 1.15, 9.06, floor);
+  }
+  // Coca-Cola Cherry cans on Buffett's desk
+  const cokeMat = kit.material(0xd62424, 0.3, 0.55);
+  for (const kx of [-4.98, -4.88, -4.78]) {
+    kit.mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.115, 10), cokeMat, kx, 0.87, 9.55, floor);
+  }
+  const buffettSign = kit.canvasOf(512, 128);
+  paintSignCanvas(buffettSign, '🍒 波克夏專席：巴菲特', '全倉蘋果·可樂·美運通·美銀前十大', '#f2cf7e', '#1e1611');
+  kit.mesh(
+    new THREE.PlaneGeometry(1.22, 0.29),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(buffettSign), side: THREE.DoubleSide })),
+    -5.6,
+    1.56,
+    9.04,
+    floor,
+  );
+  const buffett = createNpcRig(kit, floor, 'buffett', {
+    shirt: 0x223044,
+    pants: 0x171e29,
+    skin: 0xebc5a7,
+    hair: 0xe6e8eb,
+    glasses: true,
+    tie: 0xc8372d,
+  });
+  buffett.root.position.set(-5.6, 0, 10.15);
+  buffett.root.rotation.y = Math.PI;
+  spots.push({
+    id: 'npc-buffett',
+    label: '向股神 巴菲特 請益波克夏前十大（PK 對手）',
+    scene: 'floor',
+    x: -5.6,
+    y: 1.4,
+    z: 10.15,
+    radius: 2.6,
+    anchor: buffett.root,
+    yOffset: 1.4,
+  });
+
+  // Pre-allocated Pool of 6 Angry Retail Raiders (spawned on -10% breach inside 'floor')
+  const raiderSpecs = [
+    { name: '被套牢的槓桿哥', cry: '賠破 -10% 還不吐錢？！還我歐印的血汗錢！！', shirt: 0xa62c2b, speed: 1.82 },
+    { name: '開八倍當沖哥', cry: '誰在跟我對做？！把我的保證金交出來！！', shirt: 0x2d7f5e, speed: 1.94 },
+    { name: '迷因股韭菜弟', cry: '跟單群組老師呢？！今天誰都別想準時下班！！', shirt: 0xc2492d, speed: 2.02 },
+    { name: '信義融資阿姨', cry: '我的買菜錢跌掉一成啦！今天我要拆了這台主機！！', shirt: 0x9b3668, speed: 1.76 },
+    { name: '崩潰選擇權伯', cry: '買方全部歸零啦！！讓我進去把交易員拖出來！', shirt: 0x8d4822, speed: 1.88 },
+    { name: '借信貸炒股哥', cry: '信貸都還沒還完就跌 -10%！我要找巴逆逆算帳！！', shirt: 0xb63232, speed: 1.98 },
+  ];
+  const headbandMat = kit.material(0xdc2824, 0.7);
+  const clubMat = kit.material(0xc9312b, 0.55);
+  const raiders: RaiderRig[] = raiderSpecs.map((spec, idx) => {
+    const rig = createNpcRig(kit, floor, 'ahzhe', {
+      shirt: spec.shirt,
+      pants: 0x1b2026,
+      skin: 0xe6be9e,
+      hair: 0x222024,
+    });
+    // Angry red headband + red candlestick club
+    kit.box(0, 0.14, 0, 0.29, 0.055, 0.29, headbandMat, 0, 0, 0, rig.head);
+    kit.box(0, -0.45, 0.22, 0.06, 0.06, 0.44, clubMat, 0, 0, 0, rig.rightArm);
+    rig.root.position.set(-2.5 + idx * 1.0, 0, 10.6);
+    rig.root.visible = false;
+    const raider: RaiderRig = {
+      rig,
+      name: spec.name,
+      cry: spec.cry,
+      hp: 100,
+      maxHp: 100,
+      speed: spec.speed,
+      state: 'inactive',
+      subduedUntil: 0,
+      nextHitAt: 0,
+      hitFlashUntil: 0,
+    };
+    paintRaiderBubble(raider, false);
+    return raider;
+  });
+
   // =========================================================================
   // 2. VIP ROOFTOP SCENE
   // =========================================================================
@@ -1681,6 +1938,9 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
       auntie: floorAuntie,
       kai,
       senpai,
+      banini,
+      qingliu,
+      buffett,
     },
     floorKevin,
     yachtKevin,
@@ -1690,6 +1950,10 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     ahzhe,
     taipeiAhzhe,
     kai,
+    banini,
+    qingliu,
+    buffett,
+    raiders,
     senpai,
     silentSenpai,
     woodfishMallet,

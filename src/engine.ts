@@ -1,5 +1,6 @@
 export const SYMBOLS = ['AAPL', 'MSFT', 'NVDA'] as const
-export type SymbolId = typeof SYMBOLS[number]
+export type CoreSymbolId = typeof SYMBOLS[number]
+export type SymbolId = string
 export type MarketState = 'open' | 'closed' | 'disconnected'
 export type Side = 'buy' | 'sell'
 export type OrderStatus = 'pending' | 'filled' | 'rejected' | 'cancelled'
@@ -70,8 +71,8 @@ function validTime(time: number): boolean {
   return Number.isSafeInteger(time) && time >= 0
 }
 
-function isSymbol(value: unknown): value is SymbolId {
-  return typeof value === 'string' && (SYMBOLS as readonly string[]).includes(value)
+export function isSymbol(value: unknown): value is SymbolId {
+  return typeof value === 'string' && /^[A-Z][A-Z0-9.-]{0,9}$/.test(value)
 }
 
 /** One account and one event stream per shift. Event prices are USD per share. */
@@ -95,15 +96,23 @@ export class TradingEngine {
     this.cashUnits = this.initialUnits
   }
 
+  private ensureSymbol(symbol: SymbolId): void {
+    if (this.positions[symbol] === undefined) this.positions[symbol] = 0
+    if (this.history[symbol] === undefined) this.history[symbol] = []
+    if (this.resumeAt[symbol] === undefined) this.resumeAt[symbol] = 0
+  }
+
   setMarket(state: MarketState, now = Date.now()): void {
     if (this.settled || state === this.market || !validTime(now)) return
     this.market = state
-    for (const symbol of SYMBOLS) this.resetStream(symbol, now)
+    const known = new Set([...SYMBOLS, ...Object.keys(this.quotes), ...Object.keys(this.positions), ...Object.keys(this.history)])
+    for (const symbol of known) this.resetStream(symbol, now)
     for (const order of this.pending) this.cancel(order, '市場狀態變更，委託已取消')
   }
 
   setHalted(symbol: SymbolId, halted: boolean, now = Date.now()): void {
     if (this.settled || !isSymbol(symbol) || !validTime(now) || this.halted.has(symbol) === halted) return
+    this.ensureSymbol(symbol)
     if (halted) this.halted.add(symbol)
     else this.halted.delete(symbol)
     this.resetStream(symbol, now)
@@ -113,8 +122,9 @@ export class TradingEngine {
   }
 
   private resetStream(symbol: SymbolId, now: number): void {
+    this.ensureSymbol(symbol)
     this.ready.delete(symbol)
-    this.resumeAt[symbol] = Math.max(this.resumeAt[symbol], now)
+    this.resumeAt[symbol] = Math.max(this.resumeAt[symbol] ?? 0, now)
   }
 
   private cancel(order: Order, reason: string): void {
@@ -162,7 +172,7 @@ export class TradingEngine {
     const quote = this.quotes[request.symbol]
     if (!this.ready.has(request.symbol) || !quote) return '等待最新成交'
     if (now < quote.time || now - quote.time >= QUOTE_FRESH_MS) return '行情已過期，請等待最新成交'
-    if (request.side === 'sell' && this.positions[request.symbol] < request.quantity) return '持股不足'
+    if (request.side === 'sell' && (this.positions[request.symbol] ?? 0) < request.quantity) return '持股不足'
     return undefined
   }
 
@@ -172,7 +182,8 @@ export class TradingEngine {
     this.expire(now)
     const { symbol, time, price, sequence } = event
     if (!isSymbol(symbol) || event.eligible === false || !validTime(time)) return false
-    if (this.market !== 'open' || this.halted.has(symbol) || time < this.resumeAt[symbol]) return false
+    this.ensureSymbol(symbol)
+    if (this.market !== 'open' || this.halted.has(symbol) || time < (this.resumeAt[symbol] ?? 0)) return false
     if (time > now || now - time >= QUOTE_FRESH_MS) return false
     if (sequence !== undefined && !Number.isSafeInteger(sequence)) return false
     const scaled = Math.round(price * MICRODOLLARS)
@@ -185,7 +196,7 @@ export class TradingEngine {
     if (sequence !== undefined) tick.sequence = sequence
     this.ready.add(symbol)
     this.quotes[symbol] = tick
-    const history = this.history[symbol]
+    const history = this.history[symbol]!
     history.push(tick)
     if (history.length > HISTORY_LIMIT) history.shift()
     for (const order of this.pending) {
@@ -195,8 +206,9 @@ export class TradingEngine {
   }
 
   private execute(order: Order, tick: Tick): void {
+    this.ensureSymbol(order.symbol)
     const total = toUnits(tick.price) * BigInt(order.quantity)
-    const held = this.positions[order.symbol]
+    const held = this.positions[order.symbol] ?? 0
     this.pending.delete(order)
     if (order.side === 'buy' && this.cashUnits < total) {
       order.status = 'rejected'
@@ -216,7 +228,7 @@ export class TradingEngine {
 
     const buying = order.side === 'buy'
     this.cashUnits += buying ? -total : total
-    this.positions[order.symbol] += buying ? order.quantity : -order.quantity
+    this.positions[order.symbol] = held + (buying ? order.quantity : -order.quantity)
     order.status = 'filled'
     order.fillPrice = tick.price
     order.fillTime = tick.time
@@ -232,21 +244,30 @@ export class TradingEngine {
   snapshot(): Snapshot {
     let equity = this.cashUnits
     const quotes: Snapshot['quotes'] = {}
-    const history: Snapshot['history'] = { AAPL: [], MSFT: [], NVDA: [] }
-    for (const symbol of SYMBOLS) {
+    const history: Snapshot['history'] = {}
+    const positions: Snapshot['positions'] = {}
+    const allSymbols = new Set<string>([
+      ...SYMBOLS,
+      ...Object.keys(this.positions),
+      ...Object.keys(this.quotes),
+      ...Object.keys(this.history),
+    ])
+    for (const symbol of allSymbols) {
+      const qty = this.positions[symbol] ?? 0
+      positions[symbol] = qty
       const tick = this.quotes[symbol]
       if (tick) {
-        equity += toUnits(tick.price) * BigInt(this.positions[symbol])
+        equity += toUnits(tick.price) * BigInt(qty)
         quotes[symbol] = { ...tick }
       }
-      history[symbol] = this.history[symbol].map(point => ({ ...point }))
+      history[symbol] = (this.history[symbol] ?? []).map(point => ({ ...point }))
     }
     return {
       startingCash: inDollars(this.initialUnits),
       cash: inDollars(this.cashUnits),
       equity: inDollars(equity),
       pnl: inDollars(equity - this.initialUnits),
-      positions: { ...this.positions },
+      positions,
       quotes,
       history,
       orders: Array.from(this.orders.values(), order => ({ ...order })),
@@ -319,13 +340,13 @@ export function holdingStats(account: Snapshot, symbol: SymbolId, markPrice?: nu
   }
 }
 
-const practiceBase: Record<SymbolId, number> = { AAPL: 234.82, MSFT: 458.36, NVDA: 177.54 }
+const practiceBase: Record<CoreSymbolId, number> = { AAPL: 234.82, MSFT: 458.36, NVDA: 177.54 }
 const pricePath = [0, .002, -.003, .001, .008, .006, .016, .011, .020, .017, .024, .013, .010, -.002, .004, .002]
 const PERIOD = 480
 
 export interface PracticeReference {
   step: number
-  prices: Record<SymbolId, number>
+  prices: Record<CoreSymbolId, number>
 }
 
 function practiceFactor(step: number, index: number): number {
@@ -341,7 +362,7 @@ function practiceFactor(step: number, index: number): number {
 }
 
 /** Reference prices set the level of the simulated path. All movements are synthetic. */
-export function practiceTicks(step: number, time: number, reference?: PracticeReference): Tick[] {
+export function practiceTicks(step: number, time: number, reference?: PracticeReference): Array<Tick & { symbol: CoreSymbolId }> {
   return SYMBOLS.map((symbol, index) => {
     const factor = practiceFactor(step, index)
     if (reference) {

@@ -1,7 +1,26 @@
 import * as THREE from 'three';
 import type { InteractId, NpcId, NpcState, SceneId } from './comedy.ts';
-import { buildComedyWorlds } from './world.ts';
-import type { DynamicWorldHandles, InteractSpot, NpcRig, RoomBuildKit } from './world.ts';
+import { buildComedyWorlds, paintRaiderBubble } from './world.ts';
+import type { DynamicWorldHandles, InteractSpot, NpcRig, RoomBuildKit, WeaponId } from './world.ts';
+
+export type { WeaponId } from './world.ts';
+
+export type RaidEvent =
+  | { type: 'raid-started'; remaining: number }
+  | { type: 'player-hit'; playerHp: number; by: string }
+  | { type: 'player-revived' }
+  | { type: 'raid-cleared' };
+
+export interface AttackOutcome {
+  weapon: WeaponId;
+  swung: boolean;
+  hit: boolean;
+  damage: number;
+  subduedName?: string;
+  targetName?: string;
+  remaining: number;
+  cleared: boolean;
+}
 
 type Quote = {
   price: number;
@@ -33,6 +52,8 @@ type RoomHooks = {
   onInteract: (id: InteractId) => void;
   onTargetChange: (target: RoomTarget) => void;
   onLookMode: (locked: boolean) => void;
+  onAttackInput?: () => void;
+  onRaidEvent?: (event: RaidEvent) => void;
 };
 
 const symbols = ['AAPL', 'MSFT', 'NVDA'];
@@ -483,6 +504,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   container.appendChild(surface);
   const camera = new THREE.PerspectiveCamera(55, 1, .035, 120);
   camera.rotation.order = 'YXZ';
+  scene.add(camera);
   const resources = new Set<{dispose: () => void}>();
   function keep<T extends {dispose: () => void}>(resource: T): T {
     resources.add(resource); return resource;
@@ -683,6 +705,10 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     [plantX, plantZ, .97, .85],
     [-3.92, -3.07, 2.58, 1.2],
     [-5.6, -.85, 2.4, 1.25],
+    [-5.6, 2.55, 2.4, 1.25],
+    [-5.6, 6.05, 2.4, 1.25],
+    [-5.6, 9.35, 2.5, 1.3],
+    [2.95, -2.85, 1.45, .62],
     [-10.15, 2.6, 1.6, 1.25],
     [-10.1, 5.8, 1.65, 1.45],
     [7.42, -.65, 1.15, 2.55],
@@ -692,6 +718,36 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     const shadow = mesh(new THREE.PlaneGeometry(w, d), shadowMat, x!, .009, z!, floorGroup);
     shadow.rotation.x = -Math.PI / 2;
   }
+
+  // First-person 3D Weapon Viewmodel attached to camera before canvasProjector traversal
+  const weaponRig = new THREE.Group();
+  camera.add(weaponRig);
+
+  const pistolGroup = new THREE.Group();
+  pistolGroup.position.set(0.28, -0.24, -0.52);
+  pistolGroup.visible = false;
+  weaponRig.add(pistolGroup);
+  const gunSteel = material(0x2a3137, 0.32, 0.72);
+  const gunGripMat = material(0x4a3525, 0.75);
+  mesh(new THREE.BoxGeometry(0.056, 0.065, 0.28), gunSteel, 0, 0.03, -0.06, pistolGroup);
+  mesh(new THREE.BoxGeometry(0.036, 0.036, 0.09), black, 0, 0.032, -0.22, pistolGroup);
+  const grip = mesh(new THREE.BoxGeometry(0.048, 0.135, 0.068), gunGripMat, 0, -0.055, 0.04, pistolGroup);
+  grip.rotation.x = -0.26;
+  mesh(new THREE.BoxGeometry(0.014, 0.016, 0.018), unlit(0xffcf63), 0, 0.07, -0.18, pistolGroup);
+  const muzzleFlash = mesh(new THREE.SphereGeometry(0.065, 8, 8), unlit(0xffe26a), 0, 0.035, -0.27, pistolGroup);
+  muzzleFlash.scale.set(1.0, 1.0, 1.7);
+  muzzleFlash.visible = false;
+
+  const knifeGroup = new THREE.Group();
+  knifeGroup.position.set(0.31, -0.26, -0.47);
+  knifeGroup.rotation.set(-0.22, -0.18, 0.14, 'YXZ');
+  knifeGroup.visible = false;
+  weaponRig.add(knifeGroup);
+  mesh(new THREE.BoxGeometry(0.036, 0.145, 0.044), material(0xb52b27, 0.65), 0, -0.06, 0.05, knifeGroup);
+  mesh(new THREE.BoxGeometry(0.065, 0.018, 0.095), material(0xcda655, 0.35, 0.65), 0, 0.015, 0.02, knifeGroup);
+  // Broad classic Taipei watermelon machete blade
+  mesh(new THREE.BoxGeometry(0.014, 0.36, 0.072), paleIron, 0, 0.20, -0.015, knifeGroup);
+  mesh(new THREE.BoxGeometry(0.008, 0.35, 0.012), unlit(0xe5eef2), 0, 0.20, -0.055, knifeGroup);
 
   // Commit instanced box batches inside floorGroup
   for (const [mat, matrices] of boxBatches) {
@@ -717,7 +773,10 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       ahzhe: { id: 'ahzhe', name: '實習生 冥燈阿哲', role: '行走反指標', mood: 'neutral', prop: 'phone', line: '' },
       auntie: { id: 'auntie', name: '掃地阿姨 林姐', role: '隱藏大戶', mood: 'neutral', prop: 'mop', line: '' },
       kai: { id: 'kai', name: '量化工程師 爆肝阿凱', role: '模型失控中', mood: 'panic', prop: 'can', line: '' },
-      senpai: { id: 'senpai', name: '天台吹風前輩', role: '2021 山頂駐守', mood: 'neutral', prop: 'bento', line: '' },
+      senpai: { id: 'senpai', name: '天台吹風前輩', role: '1200 梯山頂冤魂', mood: 'neutral', prop: 'bento', line: '' },
+      banini: { id: 'banini', name: '八年級股海女神 巴逆逆', role: '妖股反指標', mood: 'panic', prop: 'phone', line: '' },
+      qingliu: { id: 'qingliu', name: '指數化傳教士 清流君', role: '只買大盤 ETF', mood: 'happy', prop: 'clipboard', line: '' },
+      buffett: { id: 'buffett', name: '奧馬哈股神 巴菲特', role: '波克夏前十大滿倉', mood: 'happy', prop: 'can', line: '' },
     },
     tickerText: '按 E 使用終端、敲木魚、擲硬幣或逛台北！',
     panicArmed: false,
@@ -731,6 +790,13 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   let coinAnimUntil = 0;
   let champagneAnimUntil = 0;
   let clawAnimUntil = 0;
+  let currentWeapon: WeaponId = 'none';
+  let pistolAnimUntil = 0;
+  let muzzleUntil = 0;
+  let knifeAnimUntil = 0;
+  let lastAttackAt = 0;
+  let raidActive = false;
+  let playerHp = 100;
 
   const keys = new Set<string>();
   const controller = new AbortController();
@@ -820,7 +886,11 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     dirty = true;
   }
   surface.addEventListener('pointerdown', event => {
-    if (!enabled || event.button !== 0 || ownsLock()) return;
+    if (!enabled || event.button !== 0) return;
+    if (ownsLock()) {
+      if (currentWeapon !== 'none' || raidActive) handlers.onAttackInput?.();
+      return;
+    }
     surface.focus({preventScroll:true}); dragging = true; hasMoved = false; lastX = event.clientX; lastY = event.clientY;
     surface.setPointerCapture(event.pointerId); surface.style.cursor = 'grabbing';
   }, listen);
@@ -861,8 +931,12 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       if (x > -1.92 && x < 1.78 && z > -1.80 && z < -.15) return false;
       // Printer credenza
       if (x > -5.21 && x < -2.64 && z > -3.55 && z < -2.61) return false;
-      // Quant Kai's desk
+      // Quant Kai's desk & 3 Rival Trader desks + Weapon Rack
       if (x > -6.80 && x < -4.40 && z > -1.65 && z < -.10) return false;
+      if (x > -6.80 && x < -4.40 && z > 1.85 && z < 3.25) return false;
+      if (x > -6.80 && x < -4.40 && z > 5.35 && z < 6.75) return false;
+      if (x > -6.85 && x < -4.35 && z > 8.65 && z < 10.10) return false;
+      if (x > 2.25 && x < 3.65 && z > -3.22 && z < -2.42) return false;
       // Pantry espresso counter
       if (x > -11.0 && x < -9.25 && z > 1.95 && z < 3.25) return false;
       // Golden Bull Altar
@@ -942,12 +1016,69 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       faceBillboard(world.ahzhe);
 
       // Cleaning Auntie sweeping
-      const auX = -.5 + Math.sin(t * .24) * 3.8;
+      const auX = Math.sin(t * .24) * 3.2;
       const auDir = Math.cos(t * .24) >= 0 ? Math.PI / 2 : -Math.PI / 2;
       world.floorAuntie.root.position.set(auX, 0, 6.95);
       world.floorAuntie.root.rotation.y = auDir;
       world.floorAuntie.rightArm.rotation.z = Math.sin(t * 3.1) * .16;
       faceBillboard(world.floorAuntie);
+
+      // Rival Traders idle animations
+      world.banini.leftArm.rotation.x = -.6 + Math.sin(t * 14) * .28;
+      world.banini.rightArm.rotation.x = -.7 - Math.sin(t * 14) * .28;
+      faceBillboard(world.banini);
+      world.qingliu.rightArm.rotation.x = -.45 + Math.sin(t * 2.5) * .12;
+      faceBillboard(world.qingliu);
+      world.buffett.rightArm.rotation.x = -.5 + Math.sin(t * 1.9) * .14;
+      faceBillboard(world.buffett);
+
+      // Angry Retail Raiders chase/subdued AI
+      for (let i = 0; i < world.raiders.length; i++) {
+        const raider = world.raiders[i]!;
+        if (raider.state === 'inactive') continue;
+        if (raider.state === 'subdued') {
+          raider.rig.root.position.y = -0.46;
+          raider.rig.root.rotation.x = 0.42;
+          faceBillboard(raider.rig);
+          if (nowMs >= raider.subduedUntil) {
+            raider.rig.root.visible = false;
+            raider.state = 'inactive';
+          }
+          continue;
+        }
+        const rx = raider.rig.root.position.x;
+        const rz = raider.rig.root.position.z;
+        const dx = camera.position.x - rx;
+        const dz = camera.position.z - rz;
+        const dist = Math.hypot(dx, dz);
+        raider.rig.root.position.y = Math.abs(Math.sin(t * 10 + i)) * 0.04;
+        raider.rig.root.rotation.set(0, Math.atan2(dx, dz), 0);
+        raider.rig.rightArm.rotation.x = -0.95 + Math.sin(t * 12 + i) * 0.55;
+        raider.rig.leftArm.rotation.x = -0.55 - Math.sin(t * 12 + i) * 0.45;
+        if (dist > 1.2) {
+          const ux = dx / dist;
+          const uz = dz / dist;
+          let nx = Math.max(-10.5, Math.min(10.5, rx + ux * raider.speed * dt));
+          let nz = Math.max(-4.1, Math.min(11.3, rz + uz * raider.speed * dt));
+          // Flank cleanly around main workstation desk
+          if (nx > -1.95 && nx < 1.80 && nz > -1.85 && nz < -0.10) {
+            nz = rz;
+            nx = rx + Math.sign(dx || 1) * raider.speed * dt;
+          }
+          raider.rig.root.position.x = nx;
+          raider.rig.root.position.z = nz;
+        } else if (nowMs >= raider.nextHitAt) {
+          raider.nextHitAt = nowMs + 1450;
+          playerHp = Math.max(0, playerHp - 8);
+          if (playerHp <= 0) {
+            playerHp = 100;
+            handlers.onRaidEvent?.({ type: 'player-revived' });
+          } else {
+            handlers.onRaidEvent?.({ type: 'player-hit', playerHp, by: raider.name });
+          }
+        }
+        faceBillboard(raider.rig);
+      }
 
       if (world.updateNewsBroadcast(Math.floor(nowMs / 4000))) dirty = true;
 
@@ -1029,6 +1160,34 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     return moved;
   }
 
+  function updateWeaponViewmodel(nowMs: number) {
+    pistolGroup.visible = currentWeapon === 'pistol';
+    knifeGroup.visible = currentWeapon === 'knife';
+    muzzleFlash.visible = currentWeapon === 'pistol' && nowMs < muzzleUntil;
+    if (currentWeapon === 'pistol') {
+      if (nowMs < pistolAnimUntil) {
+        const p = 1 - (pistolAnimUntil - nowMs) / 180;
+        const kick = Math.sin(p * Math.PI);
+        pistolGroup.position.set(0.28, -0.24 + kick * 0.04, -0.52 + kick * 0.09);
+        pistolGroup.rotation.x = kick * 0.34;
+      } else {
+        pistolGroup.position.set(0.28, -0.24, -0.52);
+        pistolGroup.rotation.x = 0;
+      }
+    }
+    if (currentWeapon === 'knife') {
+      if (nowMs < knifeAnimUntil) {
+        const p = 1 - (knifeAnimUntil - nowMs) / 230;
+        const swing = Math.sin(p * Math.PI);
+        knifeGroup.position.set(0.31 - swing * 0.24, -0.26 + swing * 0.06, -0.47 - swing * 0.14);
+        knifeGroup.rotation.set(-0.22 - swing * 1.15, -0.18 + swing * 0.65, 0.14 + swing * 0.95, 'YXZ');
+      } else {
+        knifeGroup.position.set(0.31, -0.26, -0.47);
+        knifeGroup.rotation.set(-0.22, -0.18, 0.14, 'YXZ');
+      }
+    }
+  }
+
   let baseY = 1.55;
   function render(time: number) {
     frame = requestAnimationFrame(render);
@@ -1062,8 +1221,9 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       camera.position.y = baseY;
       camera.rotation.set(pitch, yaw, 0, 'YXZ');
     }
+    updateWeaponViewmodel(time);
 
-    const activeFx = time < woodfishAnimUntil || time < coinAnimUntil || time < champagneAnimUntil || time < clawAnimUntil || Date.now() < comedyState.panicAlarmUntil;
+    const activeFx = time < woodfishAnimUntil || time < coinAnimUntil || time < champagneAnimUntil || time < clawAnimUntil || time < pistolAnimUntil || time < knifeAnimUntil || raidActive || Date.now() < comedyState.panicAlarmUntil;
     if (renderer && (animated || activeFx)) {
       dirty = true;
     } else if (!renderer && (animated || activeFx) && time - lastSoftDraw > 95) {
@@ -1108,6 +1268,9 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       world.updateNpcBubble(world.parkAuntie, next.npcStates.auntie);
       world.updateNpcBubble(world.taipeiAuntie, next.npcStates.auntie);
       world.updateNpcBubble(world.kai, next.npcStates.kai);
+      world.updateNpcBubble(world.banini, next.npcStates.banini);
+      world.updateNpcBubble(world.qingliu, next.npcStates.qingliu);
+      world.updateNpcBubble(world.buffett, next.npcStates.buffett);
       world.updateNpcBubble(world.senpai, next.npcStates.senpai);
       world.updateMarquee(next.tickerText, Date.now() < next.panicAlarmUntil);
       world.updateRooftopSign(next.pnl < 0);
@@ -1115,6 +1278,169 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       world.hrDeskBox.visible = next.npcStates.kevin.mood === 'box';
       updateTarget();
       dirty = true;
+    },
+    setWeapon(weapon: WeaponId) {
+      currentWeapon = weapon;
+      updateWeaponViewmodel(performance.now());
+      dirty = true;
+    },
+    getWeapon(): WeaponId {
+      return currentWeapon;
+    },
+    startRaid() {
+      const spawns: Array<[number, number]> = [
+        [-2.8, 10.7],
+        [-1.3, 10.9],
+        [0.1, 11.1],
+        [1.5, 10.9],
+        [2.9, 10.6],
+        [4.2, 10.1],
+      ];
+      world.raiders.forEach((raider, idx) => {
+        const [sx, sz] = spawns[idx % spawns.length]!;
+        raider.hp = raider.maxHp;
+        raider.state = 'charging';
+        raider.subduedUntil = 0;
+        raider.nextHitAt = performance.now() + 900 + idx * 180;
+        raider.hitFlashUntil = 0;
+        raider.rig.root.position.set(sx, 0, sz);
+        raider.rig.root.rotation.set(0, Math.PI, 0);
+        raider.rig.root.visible = true;
+        paintRaiderBubble(raider, false);
+      });
+      playerHp = 100;
+      raidActive = true;
+      dirty = true;
+      handlers.onRaidEvent?.({ type: 'raid-started', remaining: world.raiders.length });
+    },
+    attack(): AttackOutcome {
+      const nowMs = performance.now();
+      const countRemaining = () => world.raiders.filter(r => r.state === 'charging').length;
+      if (currentWeapon === 'none') {
+        return { weapon: 'none', swung: false, hit: false, damage: 0, remaining: countRemaining(), cleared: false };
+      }
+      const cooldown = currentWeapon === 'pistol' ? 200 : 250;
+      if (nowMs - lastAttackAt < cooldown) {
+        return { weapon: currentWeapon, swung: false, hit: false, damage: 0, remaining: countRemaining(), cleared: false };
+      }
+      lastAttackAt = nowMs;
+
+      if (currentWeapon === 'pistol') {
+        pistolAnimUntil = nowMs + 180;
+        muzzleUntil = nowMs + 75;
+      } else {
+        knifeAnimUntil = nowMs + 230;
+      }
+      updateWeaponViewmodel(nowMs);
+      dirty = true;
+
+      camera.getWorldDirection(lookDir);
+      const cx = camera.position.x;
+      const cy = camera.position.y;
+      const cz = camera.position.z;
+
+      let totalDamage = 0;
+      let hitAny = false;
+      let subduedName: string | undefined;
+      let targetName: string | undefined;
+
+      if (currentWeapon === 'pistol') {
+        let bestIdx = -1;
+        let bestDist = Infinity;
+        let bestDmg = 35;
+        for (let i = 0; i < world.raiders.length; i++) {
+          const r = world.raiders[i]!;
+          if (r.state !== 'charging') continue;
+          const rx = r.rig.root.position.x;
+          const rz = r.rig.root.position.z;
+          const t = (rx - cx) * lookDir.x + (1.05 - cy) * lookDir.y + (rz - cz) * lookDir.z;
+          if (t <= 0.1 || t > 25) continue;
+          const px = cx + t * lookDir.x;
+          const py = cy + t * lookDir.y;
+          const pz = cz + t * lookDir.z;
+          const hDist = Math.hypot(px - rx, pz - rz);
+          if (hDist <= 0.58 && py >= 0.05 && py <= 1.9 && t < bestDist) {
+            bestDist = t;
+            bestIdx = i;
+            bestDmg = py >= 1.28 ? 55 : 35;
+          }
+        }
+        if (bestIdx >= 0) {
+          const hitRaider = world.raiders[bestIdx]!;
+          hitRaider.hp = Math.max(0, hitRaider.hp - bestDmg);
+          const kb = Math.max(0.2, Math.hypot(hitRaider.rig.root.position.x - cx, hitRaider.rig.root.position.z - cz));
+          hitRaider.rig.root.position.x = Math.max(-10.4, Math.min(10.4, hitRaider.rig.root.position.x + ((hitRaider.rig.root.position.x - cx) / kb) * 0.48));
+          hitRaider.rig.root.position.z = Math.max(-4.0, Math.min(11.3, hitRaider.rig.root.position.z + ((hitRaider.rig.root.position.z - cz) / kb) * 0.48));
+          hitAny = true;
+          totalDamage = bestDmg;
+          targetName = hitRaider.name;
+          if (hitRaider.hp <= 0) {
+            hitRaider.state = 'subdued';
+            hitRaider.subduedUntil = nowMs + 1400;
+            subduedName = hitRaider.name;
+            paintRaiderBubble(hitRaider, true);
+          } else {
+            paintRaiderBubble(hitRaider, false);
+          }
+        }
+      } else {
+        const hLen = Math.max(0.001, Math.hypot(lookDir.x, lookDir.z));
+        const fx = lookDir.x / hLen;
+        const fz = lookDir.z / hLen;
+        for (const r of world.raiders) {
+          if (r.state !== 'charging') continue;
+          const dx = r.rig.root.position.x - cx;
+          const dz = r.rig.root.position.z - cz;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 3.35) continue;
+          const dot = dist > 0.01 ? (dx / dist) * fx + (dz / dist) * fz : 1;
+          if (dot < 0.42 && dist > 1.5) continue;
+          const dmg = 55;
+          r.hp = Math.max(0, r.hp - dmg);
+          const pushX = dist > 0.01 ? dx / dist : fx;
+          const pushZ = dist > 0.01 ? dz / dist : fz;
+          r.rig.root.position.x = Math.max(-10.4, Math.min(10.4, r.rig.root.position.x + pushX * 0.95));
+          r.rig.root.position.z = Math.max(-4.0, Math.min(11.3, r.rig.root.position.z + pushZ * 0.95));
+          hitAny = true;
+          totalDamage += dmg;
+          targetName ||= r.name;
+          if (r.hp <= 0) {
+            r.state = 'subdued';
+            r.subduedUntil = nowMs + 1400;
+            subduedName ||= r.name;
+            paintRaiderBubble(r, true);
+          } else {
+            paintRaiderBubble(r, false);
+          }
+        }
+      }
+
+      const remaining = countRemaining();
+      let cleared = false;
+      if (raidActive && remaining === 0) {
+        raidActive = false;
+        cleared = true;
+        handlers.onRaidEvent?.({ type: 'raid-cleared' });
+      }
+      return {
+        weapon: currentWeapon,
+        swung: true,
+        hit: hitAny,
+        damage: totalDamage,
+        subduedName,
+        targetName,
+        remaining,
+        cleared,
+      };
+    },
+    getCombatState() {
+      return {
+        weapon: currentWeapon,
+        raidActive,
+        remaining: world.raiders.filter(r => r.state === 'charging').length,
+        total: world.raiders.length,
+        playerHp,
+      };
     },
     setScene(nextScene: SceneId) {
       if (nextScene !== currentScene) applySceneSpawn(nextScene);
@@ -1136,6 +1462,16 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       for (const list of Object.values(histories)) list.length = 0;
       latest = {};
       baseY = 1.55;
+      currentWeapon = 'none';
+      raidActive = false;
+      playerHp = 100;
+      for (const r of world.raiders) {
+        r.state = 'inactive';
+        r.hp = r.maxHp;
+        r.rig.root.visible = false;
+        r.rig.root.rotation.set(0, Math.PI, 0);
+      }
+      updateWeaponViewmodel(performance.now());
       applySceneSpawn('floor');
     },
     dispose() {

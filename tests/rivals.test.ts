@@ -1,0 +1,119 @@
+import { strict as assert } from 'node:assert'
+import { test } from 'node:test'
+import { TradingEngine, holdingStats } from '../src/engine.ts'
+import { getNpcReaction } from '../src/comedy.ts'
+import {
+  ALL_INSTRUMENTS,
+  TOP_10_ETFS,
+  TOP_3000_STOCKS,
+  getInstrument,
+  searchInstruments,
+} from '../src/universe.ts'
+import {
+  BANINI_MEME_SYMBOLS,
+  BUFFETT_WEIGHTS,
+  QINGLIU_WEIGHTS,
+  RAID_TRIGGER_RETURN_PCT,
+  RivalLeague,
+} from '../src/rivals.ts'
+
+test('收錄美股市值前 3,000 檔個股與前 10 大 ETF 共 3,010 檔且皆可檢索', () => {
+  assert.equal(TOP_10_ETFS.length, 10)
+  assert.equal(TOP_3000_STOCKS.length, 3000)
+  assert.equal(ALL_INSTRUMENTS.length, 3010)
+  assert.equal(new Set(ALL_INSTRUMENTS.map(i => i.symbol)).size, 3010)
+
+  for (const sym of ['VOO', 'IVV', 'SPY', 'VTI', 'QQQ', 'VEA', 'VUG', 'IEFA', 'VTV', 'BND']) {
+    const info = getInstrument(sym)
+    assert.ok(info && info.kind === 'etf', `Missing Top 10 ETF ${sym}`)
+  }
+  for (const sym of ['AAPL', 'MSFT', 'NVDA', 'KO', 'AXP', 'BAC', 'CVX', 'OXY', 'GME', 'MSTR', 'TSLA']) {
+    const info = getInstrument(sym)
+    assert.ok(info && info.kind === 'stock', `Missing Top 3000 stock ${sym}`)
+  }
+
+  for (let i = 1; i < TOP_3000_STOCKS.length; i++) {
+    assert.ok(TOP_3000_STOCKS[i - 1]!.capBillions >= TOP_3000_STOCKS[i]!.capBillions)
+  }
+
+  const vooMatches = searchInstruments('voo', 'all', 5)
+  assert.equal(vooMatches[0]?.symbol, 'VOO')
+  assert.equal(searchInstruments('', 'etf', 20).length, 10)
+})
+
+test('TradingEngine 可對市值前 3,000 檔與 ETF 下單成交並正確計算持股損益', () => {
+  const engine = new TradingEngine(10_000)
+  const t0 = Date.UTC(2026, 0, 5, 15)
+  assert.equal(engine.tick({ symbol: 'VOO', price: 500, time: t0 }, t0), true)
+  assert.equal(engine.tick({ symbol: 'KO', price: 70, time: t0 }, t0), true)
+
+  const buyVoo = engine.submit({ id: 'b-voo', symbol: 'VOO', side: 'buy', quantity: 4 }, t0 + 1)
+  const buyKo = engine.submit({ id: 'b-ko', symbol: 'KO', side: 'buy', quantity: 10 }, t0 + 1)
+  assert.equal(buyVoo.status, 'pending')
+  assert.equal(buyKo.status, 'pending')
+
+  engine.tick({ symbol: 'VOO', price: 510, time: t0 + 2 }, t0 + 2)
+  engine.tick({ symbol: 'KO', price: 63, time: t0 + 2 }, t0 + 2)
+
+  const snap = engine.snapshot()
+  assert.equal(snap.positions.VOO, 4)
+  assert.equal(snap.positions.KO, 10)
+  const vooStats = holdingStats(snap, 'VOO')
+  const koStats = holdingStats(snap, 'KO')
+  assert.equal(vooStats?.averageCost, 510)
+  assert.equal(koStats?.unrealizedPnl, 0)
+
+  engine.tick({ symbol: 'KO', price: 70, time: t0 + 3 }, t0 + 3)
+  assert.equal(holdingStats(engine.snapshot(), 'KO')?.unrealizedPnl, 70)
+})
+
+test('三大 PK 對手（巴逆逆 / 清流君 / 巴菲特）持倉、排名與 -10% 散戶暴動觸發機制', () => {
+  const initialMarks: Record<string, number> = {
+    AAPL: 200, AXP: 250, KO: 60, BAC: 40, CVX: 150, OXY: 50, MCO: 400, CB: 250, KHC: 30, DVA: 140,
+    VTI: 300, VOO: 500, VEA: 50, QQQ: 500, BND: 70,
+    GME: 25, MSTR: 250, SMCI: 40, AMC: 5, CVNA: 200, MARA: 20, RIOT: 10, IONQ: 30, SOUN: 10, TSLA: 300, PLTR: 80,
+  }
+  const league = new RivalLeague(10_000, initialMarks)
+  const engine = new TradingEngine(10_000)
+
+  const startBoard = league.standings(engine.snapshot(), initialMarks)
+  assert.equal(startBoard.length, 4)
+  assert.equal(league.checkNewRaidBreach(startBoard), null)
+
+  const buffett = startBoard.find(r => r.id === 'buffett')!
+  const qingliu = startBoard.find(r => r.id === 'qingliu')!
+  const banini = startBoard.find(r => r.id === 'banini')!
+
+  for (const w of BUFFETT_WEIGHTS) {
+    assert.ok(buffett.topSymbols.includes(w.symbol), `Buffett missing ${w.symbol}`)
+  }
+  for (const w of QINGLIU_WEIGHTS) {
+    assert.ok(qingliu.topSymbols.includes(w.symbol), `Qingliu missing ${w.symbol}`)
+  }
+  assert.ok(banini.topSymbols.some(s => BANINI_MEME_SYMBOLS.includes(s)))
+
+  // Ba-Ni-Ni crashes past -10% -> triggers raid breach once
+  const crashedMarks = { ...initialMarks, GME: 24, MSTR: 240, SMCI: 38 }
+  const crashBoard = league.standings(engine.snapshot(), crashedMarks)
+  const afterBanini = crashBoard.find(r => r.id === 'banini')!
+  assert.ok(afterBanini.returnPercent <= RAID_TRIGGER_RETURN_PCT)
+  const firstBreach = league.checkNewRaidBreach(crashBoard)
+  assert.equal(firstBreach?.id, 'banini')
+  assert.equal(league.checkNewRaidBreach(crashBoard), null)
+
+  // Player losing >= 10% also triggers a raid if not already breached
+  const t0 = Date.UTC(2026, 0, 5, 15)
+  engine.tick({ symbol: 'AAPL', price: 200, time: t0 }, t0)
+  engine.submit({ id: 'p1', symbol: 'AAPL', side: 'buy', quantity: 50 }, t0 + 1)
+  engine.tick({ symbol: 'AAPL', price: 200, time: t0 + 2 }, t0 + 2)
+  engine.tick({ symbol: 'AAPL', price: 175, time: t0 + 3 }, t0 + 3) // -12.5%
+  const playerCrashBoard = league.standings(engine.snapshot(), { ...crashedMarks, AAPL: 175 })
+  const secondBreach = league.checkNewRaidBreach(playerCrashBoard)
+  assert.equal(secondBreach?.id, 'player')
+
+  // Verify NPC comedy dialogue entries for all 3 new traders
+  for (const npcId of ['banini', 'qingliu', 'buffett'] as const) {
+    const npc = getNpcReaction(npcId, { mode: 'auto', scene: 'floor' })
+    assert.ok(npc.line.length > 0)
+  }
+})

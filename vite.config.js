@@ -4,8 +4,8 @@ import { quoteReader } from './server/quotes.mjs';
 function quotesApiPlugin() {
   const readQuotes = quoteReader();
   const middleware = async (req, res, next) => {
-    const pathname = req.url?.split('?')[0];
-    if (pathname !== '/api/quotes') {
+    const urlObj = new URL(req.url ?? '/', 'http://localhost');
+    if (urlObj.pathname !== '/api/quotes') {
       next();
       return;
     }
@@ -17,7 +17,9 @@ function quotesApiPlugin() {
     }
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    const result = await readQuotes();
+    const rawSyms = urlObj.searchParams.get('symbols');
+    const extra = rawSyms ? rawSyms.split(',').map(s => s.trim().toUpperCase()).filter(Boolean) : undefined;
+    const result = extra?.length ? await readQuotes(extra) : await readQuotes();
     res.statusCode = result ? 200 : 503;
     res.end(JSON.stringify(result ?? { available: false }));
   };

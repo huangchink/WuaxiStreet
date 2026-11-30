@@ -9,6 +9,11 @@ export type SoundEffect =
   | 'pop'
   | 'talk'
   | 'news'
+  | 'gunshot'
+  | 'slash'
+  | 'hit'
+  | 'equip'
+  | 'siren'
 
 const MUTE_KEY = 'night-desk:muted'
 
@@ -153,6 +158,26 @@ export class SoundBoard {
           this.tone(ctx, 'triangle', 587.33, 587.33, 0, 0.1, 0.1)
           this.tone(ctx, 'triangle', 783.99, 783.99, 0.09, 0.1, 0.1)
           this.tone(ctx, 'triangle', 1174.66, 1174.66, 0.18, 0.24, 0.11)
+          break
+        case 'gunshot':
+          this.noise(ctx, 0, 0.14, 0.14)
+          this.tone(ctx, 'sawtooth', 220, 55, 0, 0.13, 0.13)
+          break
+        case 'slash':
+          this.noise(ctx, 0, 0.11, 0.12)
+          this.tone(ctx, 'triangle', 720, 220, 0.01, 0.12, 0.1)
+          break
+        case 'hit':
+          this.tone(ctx, 'triangle', 190, 68, 0, 0.1, 0.12)
+          this.noise(ctx, 0, 0.06, 0.09)
+          break
+        case 'equip':
+          this.tone(ctx, 'sine', 880, 1240, 0, 0.07, 0.08)
+          break
+        case 'siren':
+          this.tone(ctx, 'sawtooth', 520, 880, 0, 0.22, 0.11)
+          this.tone(ctx, 'sawtooth', 880, 520, 0.22, 0.24, 0.11)
+          this.tone(ctx, 'sawtooth', 520, 880, 0.48, 0.24, 0.11)
           break
       }
     } catch {

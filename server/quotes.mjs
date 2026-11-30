@@ -134,37 +134,66 @@ function parseSymbolChart(symbol, payload, sessionInfo) {
 
 /** Fetches live US equity quotes across pre/regular/post/overnight/closed sessions with short caching. */
 export function quoteReader({ request = fetch, clock = Date.now, ttlMs = 3500 } = {}) {
-  let cached = null;
-  let expiresAt = 0;
-  let pending;
+  const symbolCache = new Map();
+  let lastPayload = null;
+  const pendingByKey = new Map();
 
-  async function refresh() {
+  async function fetchSymbolChart(symbol, sessionInfo) {
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=2m&includePrePost=true&range=5d`;
+    const res = await request(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+      signal: AbortSignal.timeout(6500),
+      redirect: 'error',
+    });
+    if (!res.ok) throw new Error(`Quote upstream HTTP ${res.status} for ${symbol}`);
+    const payload = await res.json();
+    return parseSymbolChart(symbol, payload, sessionInfo);
+  }
+
+  async function refresh(requested) {
     const now = clock();
     const sessionInfo = classifyUsSession(now);
-    const parsedEntries = await Promise.all(
-      SYMBOLS.map(async symbol => {
-        const url = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=2m&includePrePost=true&range=5d`;
-        const res = await request(url, {
-          headers: { 'User-Agent': 'Mozilla/5.0' },
-          signal: AbortSignal.timeout(6500),
-          redirect: 'error',
-        });
-        if (!res.ok) throw new Error(`Quote upstream HTTP ${res.status} for ${symbol}`);
-        const payload = await res.json();
-        return [symbol, parseSymbolChart(symbol, payload, sessionInfo)];
-      }),
-    );
+    const staleSymbols = requested.filter(symbol => {
+      const entry = symbolCache.get(symbol);
+      return !entry || now < entry.fetchedAt || now >= entry.expiresAt || entry.session !== sessionInfo.session;
+    });
+
+    for (let i = 0; i < staleSymbols.length; i += 12) {
+      const chunk = staleSymbols.slice(i, i + 12);
+      const settled = await Promise.allSettled(
+        chunk.map(async symbol => [symbol, await fetchSymbolChart(symbol, sessionInfo)]),
+      );
+      const doneAt = clock();
+      for (let j = 0; j < chunk.length; j++) {
+        const symbol = chunk[j];
+        const outcome = settled[j];
+        if (outcome.status === 'fulfilled') {
+          const [, parsed] = outcome.value;
+          symbolCache.set(symbol, {
+            parsed,
+            fetchedAt: now,
+            expiresAt: doneAt + ttlMs,
+            session: sessionInfo.session,
+          });
+        } else if (SYMBOLS.includes(symbol) && !symbolCache.has(symbol)) {
+          throw outcome.reason;
+        }
+      }
+    }
 
     const quotes = {};
     const dateMaps = {};
-    for (const [symbol, parsed] of parsedEntries) {
-      quotes[symbol] = parsed.quote;
-      dateMaps[symbol] = parsed.regularClosesByDate;
+    for (const symbol of requested) {
+      const entry = symbolCache.get(symbol);
+      if (!entry) continue;
+      quotes[symbol] = entry.parsed.quote;
+      dateMaps[symbol] = entry.parsed.regularClosesByDate;
     }
 
     const isIntraday = sessionInfo.session === 'pre' || sessionInfo.session === 'regular';
-    const allCommon = Object.keys(dateMaps[SYMBOLS[0]])
-      .filter(date => SYMBOLS.every(sym => Number.isFinite(dateMaps[sym][date])))
+    const baseDates = dateMaps[SYMBOLS[0]] ?? {};
+    const allCommon = Object.keys(baseDates)
+      .filter(date => SYMBOLS.every(sym => Number.isFinite(dateMaps[sym]?.[date])))
       .sort();
     const completedCommon = isIntraday ? allCommon.filter(date => date < sessionInfo.etDate) : allCommon;
     const commonDates = (completedCommon.length > 0 ? completedCommon : allCommon).slice(-5);
@@ -174,7 +203,7 @@ export function quoteReader({ request = fetch, clock = Date.now, ttlMs = 3500 } 
       prices: Object.fromEntries(SYMBOLS.map(sym => [sym, dateMaps[sym][date]])),
     }));
 
-    cached = {
+    lastPayload = {
       available: true,
       source: 'Yahoo Finance · 美股即時報價',
       fetchedAt: now,
@@ -183,20 +212,40 @@ export function quoteReader({ request = fetch, clock = Date.now, ttlMs = 3500 } 
       quotes,
       closes,
     };
-    expiresAt = now + ttlMs;
-    return cached;
+    return lastPayload;
   }
 
-  return async () => {
+  return async (extraSymbols) => {
+    const extras = Array.isArray(extraSymbols)
+      ? extraSymbols
+          .map(s => (typeof s === 'string' ? s.trim().toUpperCase() : ''))
+          .filter(s => /^[A-Z][A-Z0-9.-]{0,9}$/.test(s))
+      : [];
+    const requested = [...new Set([...SYMBOLS, ...extras])].slice(0, 48);
     const now = clock();
-    if (cached && now >= cached.fetchedAt && now < expiresAt) {
-      return { ...cached, session: classifyUsSession(now) };
+    const sessionInfo = classifyUsSession(now);
+    const allFresh = requested.every(symbol => {
+      const entry = symbolCache.get(symbol);
+      return entry && now >= entry.fetchedAt && now < entry.expiresAt && entry.session === sessionInfo.session;
+    });
+
+    if (allFresh && lastPayload && requested.every(s => lastPayload.quotes[s] || !symbolCache.has(s))) {
+      const quotes = {};
+      for (const symbol of requested) {
+        const entry = symbolCache.get(symbol);
+        if (entry) quotes[symbol] = entry.parsed.quote;
+      }
+      return { ...lastPayload, session: sessionInfo, quotes };
     }
-    if (!pending) {
-      pending = refresh()
-        .catch(() => (cached ? { ...cached, session: classifyUsSession(clock()), stale: true } : null))
-        .finally(() => { pending = undefined; });
+
+    const key = requested.join(',');
+    let promise = pendingByKey.get(key);
+    if (!promise) {
+      promise = refresh(requested)
+        .catch(() => (lastPayload ? { ...lastPayload, session: classifyUsSession(clock()), stale: true } : null))
+        .finally(() => { pendingByKey.delete(key); });
+      pendingByKey.set(key, promise);
     }
-    return pending;
+    return promise;
   };
 }

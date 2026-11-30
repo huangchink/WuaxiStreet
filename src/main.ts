@@ -1,11 +1,21 @@
 import { createRoom } from './room';
-import type { RoomTarget } from './room';
+import type { RaidEvent, RoomTarget, WeaponId } from './room';
 import { TradingEngine, SYMBOLS, QUOTE_FRESH_MS, holdingStats } from './engine';
 import type { Order, Side, Snapshot, SymbolId } from './engine';
 import { getLiveStatus, LiveClient } from './live';
 import type { LiveStatus, LivePhase } from './live';
 import { classifyUsSession } from './sessions';
 import type { SessionInfo } from './sessions';
+import {
+  ALL_INSTRUMENTS,
+  POPULAR_SYMBOLS,
+  TOP_10_ETFS,
+  getInstrument,
+  searchInstruments,
+} from './universe';
+import type { InstrumentInfo, WatchCategory } from './universe';
+import { RivalLeague } from './rivals';
+import type { CompetitorStanding } from './rivals';
 import {
   createComedyStats,
   drawClawPrize,
@@ -18,7 +28,7 @@ import {
 import type { InteractId, NpcId, NpcState, SceneId } from './comedy';
 import { SoundBoard } from './sfx';
 
-type Panel = 'terminal' | 'book' | 'finish' | 'summary' | 'help' | 'mode' | 'fortune' | 'outing' | 'news';
+type Panel = 'terminal' | 'book' | 'finish' | 'summary' | 'help' | 'mode' | 'fortune' | 'outing' | 'news' | 'pk';
 type Mode = 'auto' | 'holiday' | 'live';
 
 interface UpstreamQuote {
@@ -43,7 +53,10 @@ interface QuotesResponse {
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const dialog = get<HTMLDialogElement>('dialog');
 const content = get('dialog-content');
-const companies: Record<SymbolId, string> = { AAPL: 'Apple Inc.', MSFT: 'Microsoft', NVDA: 'NVIDIA' };
+const companyName = (symbol: SymbolId): string => getInstrument(symbol)?.name ?? symbol;
+const heldSymbols = (account?: Snapshot): SymbolId[] => account
+  ? Object.keys(account.positions).filter(s => (account.positions[s] ?? 0) > 0).sort((a, b) => a.localeCompare(b))
+  : [];
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const marketClock = new Intl.DateTimeFormat('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 const clock = (time: number) => marketClock.format(time) + ' ET';
@@ -110,7 +123,27 @@ let currentWhisper = '';
 let whisperUntil = 0;
 let immersive = false;
 let newsSlide = 0;
-const npcVariants: Record<NpcId, number> = { kevin: 0, ahzhe: 0, auntie: 0, kai: 0, senpai: 0 };
+let watchQuery = '';
+let watchCategory: WatchCategory = 'popular';
+let visibleWatchSymbols: SymbolId[] = [];
+let termQuery = '';
+let equippedWeapon: WeaponId = 'none';
+let pointerLocked = false;
+let raidReasonText = '';
+let lastRaidEventText = '';
+let rivalLeague = new RivalLeague();
+const subscribedSymbols = new Set<SymbolId>([
+  ...POPULAR_SYMBOLS,
+  ...TOP_10_ETFS.map(e => e.symbol),
+  'AXP', 'KO', 'BAC', 'CVX', 'OXY', 'MCO', 'CB', 'KHC', 'DVA',
+  'GME', 'AMC', 'MSTR', 'SMCI', 'CVNA', 'MARA', 'PLTR', 'TSLA',
+]);
+const liveMarks: Record<SymbolId, number> = Object.fromEntries(
+  ALL_INSTRUMENTS.map(item => [item.symbol, item.price]),
+);
+const npcVariants: Record<NpcId, number> = {
+  kevin: 0, ahzhe: 0, auntie: 0, kai: 0, senpai: 0, banini: 0, qingliu: 0, buffett: 0,
+};
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
 const sceneMeta: Record<SceneId, { kicker: string; title: string; location: string }> = {
@@ -147,6 +180,47 @@ function setScene(next: SceneId) {
   render();
 }
 
+function ensureAutoSeededSymbol(symbol: SymbolId, now = Date.now()) {
+  if (mode !== 'auto' || !sessionInfo.tradable || autoEngine.snapshot().settled) return;
+  const snap = autoEngine.snapshot();
+  if (snap.quotes[symbol] && now - snap.quotes[symbol]!.time < QUOTE_FRESH_MS) return;
+  const uq = latestUpstreamQuotes?.[symbol];
+  const px = uq?.price ?? liveMarks[symbol] ?? getInstrument(symbol)?.price;
+  if (!px || !Number.isFinite(px) || px <= 0) return;
+  liveMarks[symbol] = px;
+  anchor.auto[symbol] ??= uq && uq.referenceClose > 0 ? uq.referenceClose : px;
+  const tickTime = Math.max(now, lastAutoTickTime + 1);
+  lastAutoTickTime = tickTime;
+  autoEngine.setMarket('open', tickTime);
+  autoEngine.tick({ symbol, price: px, time: tickTime }, tickTime);
+}
+
+function scheduleAutoFillTick(symbol: SymbolId) {
+  if (mode !== 'auto' || !sessionInfo.tradable || autoEngine.snapshot().settled) return;
+  window.setTimeout(() => {
+    const now = Date.now();
+    const uq = latestUpstreamQuotes?.[symbol];
+    const px = uq?.price ?? liveMarks[symbol] ?? getInstrument(symbol)?.price;
+    if (px && Number.isFinite(px) && px > 0 && !autoEngine.snapshot().settled) {
+      const tickTime = Math.max(now, lastAutoTickTime + 1);
+      lastAutoTickTime = tickTime;
+      autoEngine.setMarket('open', tickTime);
+      autoEngine.tick({ symbol, price: px, time: tickTime }, tickTime);
+    }
+    void pollQuotes();
+    render();
+  }, 350);
+}
+
+function selectStock(symbol: SymbolId, openTerm = false) {
+  stock = symbol.toUpperCase();
+  subscribedSymbols.add(stock);
+  ensureAutoSeededSymbol(stock);
+  void pollQuotes();
+  if (openTerm) openPanel('terminal');
+  else render();
+}
+
 function applyAutoQuotes(data: QuotesResponse) {
   const now = Date.now();
   if (data.session) sessionInfo = data.session;
@@ -167,7 +241,13 @@ function applyAutoQuotes(data: QuotesResponse) {
     return;
   }
 
-  latestUpstreamQuotes = quotes;
+  latestUpstreamQuotes = { ...(latestUpstreamQuotes ?? {}), ...quotes };
+  for (const [sym, q] of Object.entries(quotes)) {
+    if (q && Number.isFinite(q.price) && q.price > 0) {
+      liveMarks[sym] = q.price;
+    }
+  }
+  rivalLeague.syncInitialMarks(liveMarks);
   lastQuotesSuccessAt = now;
   autoQuotesSource = data.source || '即時美股報價';
 
@@ -176,12 +256,12 @@ function applyAutoQuotes(data: QuotesResponse) {
     return;
   }
 
+  const quoteEntries = Object.entries(quotes).filter(([, q]) => q && Number.isFinite(q.price) && q.price > 0);
   if (!autoSeeded) {
     autoEngine = new TradingEngine();
     anchor.auto = {};
     let seedTime = now - 6000;
-    for (const symbol of SYMBOLS) {
-      const q = quotes[symbol];
+    for (const [symbol, q] of quoteEntries) {
       const series = Array.isArray(q.series) && q.series.length > 0 ? q.series : [q.price];
       anchor.auto[symbol] = q.referenceClose > 0 ? q.referenceClose : series[0];
       const start = now - (series.length - 1) * 10;
@@ -197,10 +277,16 @@ function applyAutoQuotes(data: QuotesResponse) {
     const tickTime = Math.max(now, lastAutoTickTime + 1);
     lastAutoTickTime = tickTime;
     autoEngine.setMarket('open', tickTime);
-    for (const symbol of SYMBOLS) {
-      const q = quotes[symbol];
+    for (const [symbol, q] of quoteEntries) {
       anchor.auto[symbol] = q.referenceClose > 0 ? q.referenceClose : anchor.auto[symbol] ?? q.price;
       autoEngine.tick({ symbol, price: q.price, time: tickTime }, tickTime);
+    }
+    // Keep extra held / selected non-core symbols fresh in engine too
+    const extras = new Set<SymbolId>([stock, ...heldSymbols(autoEngine.snapshot())]);
+    for (const sym of extras) {
+      if (!quotes[sym] && liveMarks[sym] > 0) {
+        autoEngine.tick({ symbol: sym, price: liveMarks[sym]!, time: tickTime }, tickTime);
+      }
     }
   }
 }
@@ -208,7 +294,16 @@ function applyAutoQuotes(data: QuotesResponse) {
 async function pollQuotes() {
   if (document.hidden || mode === 'live') return;
   try {
-    const res = await fetch(quotesUrl, { cache: 'no-store', signal: AbortSignal.timeout(7000) });
+    const account = current();
+    const extra = Array.from(
+      new Set<string>([
+        stock,
+        ...heldSymbols(account),
+        ...Array.from(subscribedSymbols),
+      ]),
+    ).slice(0, 44);
+    const reqUrl = extra.length ? `${quotesUrl}?symbols=${encodeURIComponent(extra.join(','))}` : quotesUrl;
+    const res = await fetch(reqUrl, { cache: 'no-store', signal: AbortSignal.timeout(7000) });
     if (!res.ok) return;
     const data = (await res.json()) as QuotesResponse;
     if (!data?.available) return;
@@ -296,25 +391,56 @@ function changeFor(account: Snapshot | undefined, symbol: SymbolId) {
   return !reference || !latest ? undefined : (latest.price / reference - 1) * 100;
 }
 
-const emblems: Record<SymbolId,string> = {
+const coreEmblems: Record<string, string> = {
   AAPL: '<span class="stock-emblem" aria-hidden="true">a</span>',
   MSFT: '<span class="stock-emblem msft" aria-hidden="true"><span class="windows-logo"><i></i><i></i><i></i><i></i></span></span>',
   NVDA: '<span class="stock-emblem nvda" aria-hidden="true">N</span>',
 };
-for (const symbol of SYMBOLS) {
-  const row = document.createElement('button');
-  row.className = 'stock-row'; row.setAttribute('aria-label', '開啟 '+symbol+' 交易終端');
-  row.innerHTML = emblems[symbol] + '<span class="stock-label"><strong>'+symbol+'</strong><small>'+companies[symbol]+'</small></span><canvas class="spark" id="spark-'+symbol+'" aria-hidden="true"></canvas><span class="stock-values"><strong id="price-'+symbol+'">—</strong><small id="change-'+symbol+'">—</small></span>';
-  row.onclick = () => { stock = symbol; openPanel('terminal'); };
-  get('watch-list').append(row);
+function emblemHtml(info: InstrumentInfo): string {
+  if (coreEmblems[info.symbol]) return coreEmblems[info.symbol]!;
+  if (info.kind === 'etf') return '<span class="stock-emblem etf" aria-hidden="true">ETF</span>';
+  return '<span class="stock-emblem stock" aria-hidden="true">' + info.symbol.slice(0, 2) + '</span>';
+}
 
+function renderWatchRows() {
+  const items = searchInstruments(watchQuery, watchCategory, 60);
+  const nextSymbols = items.map(i => i.symbol);
+  const unchanged =
+    nextSymbols.length === visibleWatchSymbols.length
+    && nextSymbols.every((s, idx) => s === visibleWatchSymbols[idx]);
+  if (unchanged) return;
+  visibleWatchSymbols = nextSymbols;
+
+  const listEl = get('watch-list');
+  listEl.replaceChildren();
+  if (!items.length) {
+    listEl.append(node('p', '找不到符合的美股或 ETF 代號。', 'empty'));
+    return;
+  }
+  for (const item of items) {
+    const row = document.createElement('button');
+    row.className = 'stock-row';
+    row.dataset.symbol = item.symbol;
+    row.setAttribute('aria-label', '開啟 ' + item.symbol + ' 交易終端');
+    const tag = item.kind === 'etf' ? `ETF #${item.rank}` : `市值 #${item.rank}`;
+    row.innerHTML = emblemHtml(item)
+      + `<span class="stock-label"><strong>${item.symbol}</strong><small>${tag} · ${item.name}</small></span>`
+      + `<canvas class="spark" id="spark-${item.symbol}" aria-hidden="true"></canvas>`
+      + `<span class="stock-values"><strong id="price-${item.symbol}">—</strong><small id="change-${item.symbol}">—</small></span>`;
+    row.onclick = () => selectStock(item.symbol, true);
+    listEl.append(row);
+  }
+}
+
+for (const symbol of SYMBOLS) {
   const hudRow = document.createElement('button');
   hudRow.type = 'button';
   hudRow.className = 'hud-ticker';
   hudRow.innerHTML = '<strong>'+symbol+'</strong><span id="hud-price-'+symbol+'">—</span><small id="hud-chg-'+symbol+'">—</small>';
-  hudRow.onclick = () => { stock = symbol; openPanel('terminal'); };
+  hudRow.onclick = () => selectStock(symbol, true);
   get('hud-tickers').append(hudRow);
 }
+renderWatchRows();
 
 function tradeBlock(account?: Snapshot) {
   if (showingCloses()) return '美股休市放假 · 收盤價僅供查看';
@@ -330,16 +456,48 @@ function tradeBlock(account?: Snapshot) {
 }
 
 function displayedQuote(account: Snapshot | undefined, symbol: SymbolId) {
+  const info = getInstrument(symbol);
   if (showingCloses()) {
-    const last = latestClose(), history = closeHistory.map(day=>day.prices[symbol]);
-    const price = last.prices[symbol], previous = history.at(-2);
-    return {price, history, change:previous ? (price/previous-1)*100 : undefined,
-      time:Date.parse(last.date), marketDate:last.date, referenceOnly:true, source:'SESSION CLOSE'};
+    const last = latestClose();
+    if (last.prices[symbol] !== undefined) {
+      const history = closeHistory.map(day => day.prices[symbol]).filter((n): n is number => Number.isFinite(n));
+      const price = last.prices[symbol]!, previous = history.at(-2);
+      return {price, history, change:previous ? (price/previous-1)*100 : undefined,
+        time:Date.parse(last.date), marketDate:last.date, referenceOnly:true, source:'SESSION CLOSE'};
+    }
+    const uq = latestUpstreamQuotes?.[symbol];
+    const price = uq?.regularClose ?? uq?.price ?? info?.price;
+    if (price !== undefined) {
+      return {
+        price,
+        history: uq?.series?.length ? uq.series : [price],
+        change: uq?.changePercent ?? info?.changePct,
+        time: uq?.marketTime ?? Date.parse(last.date),
+        marketDate: last.date,
+        referenceOnly: true,
+        source: info?.kind === 'etf' ? 'TOP 10 ETF' : 'SESSION CLOSE',
+      };
+    }
+    return undefined;
   }
   const tick = account?.quotes[symbol];
-  if (!tick) return undefined;
-  const history = account!.history[symbol].map(t=>t.price);
-  anchor[mode][symbol] ??= history[0] ?? tick.price;
+  const uq = latestUpstreamQuotes?.[symbol];
+  if (!tick) {
+    const fallbackPrice = liveMarks[symbol] ?? uq?.price ?? info?.price;
+    if (fallbackPrice === undefined) return undefined;
+    return {
+      symbol,
+      price: fallbackPrice,
+      time: uq?.marketTime ?? Date.now(),
+      history: uq?.series?.length ? uq.series : [fallbackPrice],
+      change: uq?.changePercent ?? info?.changePct,
+      referenceOnly: false,
+      marketDate: '',
+      source: info?.kind === 'etf' ? 'ETF CATALOG' : 'US 3000',
+    };
+  }
+  const history = (account!.history[symbol] ?? []).map(t => t.price);
+  anchor[mode][symbol] ??= uq?.referenceClose && uq.referenceClose > 0 ? uq.referenceClose : history[0] ?? tick.price;
   const label = mode === 'live'
     ? source()
     : sessionInfo.session === 'regular'
@@ -352,23 +510,40 @@ function displayedQuote(account: Snapshot | undefined, symbol: SymbolId) {
   return {...tick, history, change:changeFor(account,symbol), referenceOnly:false, marketDate:'', source: label};
 }
 
-function buildNpcStates(account: Snapshot | undefined): Record<NpcId, NpcState> {
+function buildNpcStates(account: Snapshot | undefined, standings?: readonly CompetitorStanding[]): Record<NpcId, NpcState> {
   const ctx = {
     account,
     mode,
     session: sessionInfo.session,
     scene: activeScene,
   };
-  return {
+  const states: Record<NpcId, NpcState> = {
     kevin: getNpcReaction('kevin', { ...ctx, variant: npcVariants.kevin }),
     ahzhe: getNpcReaction('ahzhe', { ...ctx, variant: npcVariants.ahzhe }),
     auntie: getNpcReaction('auntie', { ...ctx, variant: npcVariants.auntie }),
     kai: getNpcReaction('kai', { ...ctx, variant: npcVariants.kai }),
     senpai: getNpcReaction('senpai', { ...ctx, variant: npcVariants.senpai }),
+    banini: getNpcReaction('banini', { ...ctx, variant: npcVariants.banini }),
+    qingliu: getNpcReaction('qingliu', { ...ctx, variant: npcVariants.qingliu }),
+    buffett: getNpcReaction('buffett', { ...ctx, variant: npcVariants.buffett }),
   };
+  if (standings) {
+    for (const id of ['banini', 'qingliu', 'buffett'] as const) {
+      const row = standings.find(r => r.id === id);
+      if (row) {
+        states[id] = {
+          ...states[id],
+          line: `【PK #${row.rank} · ${percent(row.returnPercent)}】${states[id].line}`,
+        };
+      }
+    }
+  }
+  return states;
 }
 
 function submitOrder(targetSymbol: SymbolId, targetSide: Side, quantity: number, silentSuccess = false): boolean {
+  subscribedSymbols.add(targetSymbol);
+  ensureAutoSeededSymbol(targetSymbol);
   const account = current();
   if (showingCloses()) return false;
   if (mode === 'live' && livePhase !== 'connected') return false;
@@ -384,6 +559,7 @@ function submitOrder(targetSymbol: SymbolId, targetSide: Side, quantity: number,
     pendingLiveId = order.id;
   } else {
     autoEngine.submit(order);
+    scheduleAutoFillTick(targetSymbol);
   }
   latestOrder = order.id;
   sendingUntil = Date.now() + 650;
@@ -419,9 +595,97 @@ document.addEventListener('fullscreenchange', () => {
   }
 });
 
-function renderComedyHud(account: Snapshot | undefined) {
+function equipWeapon(next: WeaponId, toggleSame = false) {
+  const chosen: WeaponId = toggleSame && equippedWeapon === next ? 'none' : next;
+  equippedWeapon = chosen;
+  room?.setWeapon(chosen);
+  sfx.play('equip');
+  if (chosen === 'pistol') {
+    spawnFx('🔫 裝備：鎮暴手槍');
+    toast('🔫 已裝備鎮暴手槍！點擊畫面鎖定視角後按左鍵，或按空白鍵射擊！');
+  } else if (chosen === 'knife') {
+    spawnFx('🔪 裝備：華西街西瓜刀');
+    toast('🔪 已裝備華西街西瓜刀！近距離按左鍵或空白鍵揮砍制服散戶！');
+  } else {
+    spawnFx('🛡️ 已收起武器');
+    toast('🛡️ 已將武器收回防暴架。');
+  }
+  renderComedyHud(current());
+}
+
+function triggerRetailRaid(reason: string) {
+  raidReasonText = reason;
+  lastRaidEventText = '⚠️ 6 名賠破 -10% 的憤怒散戶剛踹開後門衝進交易大廳！';
+  if (dialog.open) closePanel();
+  if (activeScene !== 'floor') setScene('floor');
+  if (equippedWeapon === 'none') {
+    equippedWeapon = 'pistol';
+    room?.setWeapon('pistol');
+  }
+  sfx.play('siren');
+  room?.startRaid();
+  spawnFx('🚨 績效跌破 -10% · 散戶暴動衝進來了！！');
+  toast(`🚨 襲擊警報：${reason} 憤怒散戶已衝進交易室！按 1 拿槍 / 2 拿刀、左鍵或空白鍵制服他們！`);
+  renderComedyHud(current());
+}
+
+function performAttack() {
+  const combat = room?.getCombatState();
+  if (equippedWeapon === 'none') {
+    if (combat?.raidActive) {
+      equipWeapon('pistol');
+    } else {
+      toast('請先按 1 拿手槍、按 2 拿西瓜刀，或走去武器架領取裝備！');
+    }
+    return;
+  }
+  const res = room?.attack();
+  if (!res || !res.swung) return;
+  sfx.play(res.weapon === 'pistol' ? 'gunshot' : 'slash');
+  if (res.hit) {
+    window.setTimeout(() => sfx.play('hit'), 45);
+    if (res.subduedName) {
+      spawnFx(`🏳️ 成功制服 ${res.subduedName}！剩 ${res.remaining} 人`);
+      lastRaidEventText = `🏳️ 已制服【${res.subduedName}】！場上剩餘 ${res.remaining} 名暴走散戶`;
+    } else {
+      spawnFx(`💥 命中 ${res.targetName ?? '暴民'} -${res.damage} HP`);
+      lastRaidEventText = `💥 命中【${res.targetName ?? '暴民'}】造成 ${res.damage} 傷害！`;
+    }
+  } else {
+    spawnFx(res.weapon === 'pistol' ? '🔫 碰！（未命中）' : '🔪 刷！（揮空）');
+  }
+  if (res.cleared) {
+    stats.woodfishHits += 10;
+    sfx.play('bell');
+    lastRaidEventText = '';
+    spawnFx('🏆 暴動全面平息！功德 +10');
+    toast('🏆 成功制服全部 6 名憤怒散戶！交易室保全獎勵功德 +10！');
+  }
+  renderComedyHud(current());
+}
+
+function handleRaidEvent(event: RaidEvent) {
+  if (event.type === 'player-hit') {
+    sfx.play('hit');
+    lastRaidEventText = `💢 被【${event.by}】敲到！目前護盾 HP ${event.playerHp}/100`;
+    renderComedyHud(current());
+  } else if (event.type === 'player-revived') {
+    sfx.play('panic');
+    lastRaidEventText = '💉 被散戶圍毆暈倒，緊急灌下雙倍美式復活！(HP 恢復 100)';
+    toast('💉 你被暴走散戶圍毆到 HP 歸零，趕快喝咖啡回血並拿槍反擊！');
+    renderComedyHud(current());
+  } else if (event.type === 'raid-cleared') {
+    renderComedyHud(current());
+  }
+}
+
+function renderComedyHud(account: Snapshot | undefined, standings?: readonly CompetitorStanding[]) {
   const now = Date.now();
   if (caffeineStacks > 0 && now >= stats.caffeineUntil) caffeineStacks = 0;
+  const combat = room?.getCombatState();
+  const activeWeapon = combat?.weapon ?? equippedWeapon;
+  equippedWeapon = activeWeapon;
+  get('crosshair').hidden = !(pointerLocked || activeWeapon !== 'none' || Boolean(combat?.raidActive));
 
   get('fullscreen-btn').textContent = immersive ? '✕ 離開全螢幕 (F)' : '⛶ 全螢幕 (F)';
   get('top-fullscreen').textContent = immersive ? '✕ 離開全螢幕' : '⛶ 沉浸全螢幕';
@@ -433,7 +697,21 @@ function renderComedyHud(account: Snapshot | undefined) {
   if (caffeineStacks > 0) {
     chips.append(node('span', '⚡ 體力 x' + caffeineStacks + (caffeineStacks >= 3 ? '（手抖）' : ''), 'buff-chip'));
   }
+  if (activeWeapon === 'pistol') chips.append(node('span', '🔫 鎮暴手槍', 'buff-chip'));
+  if (activeWeapon === 'knife') chips.append(node('span', '🔪 西瓜刀', 'buff-chip'));
   if (stats.panicArmed) chips.append(node('span', '🚨 PANIC 已掀蓋', 'buff-chip hot'));
+  if (combat?.raidActive) chips.append(node('span', `🚨 暴動 ${combat.remaining}/${combat.total}`, 'buff-chip hot'));
+
+  const raidBanner = get('raid-banner');
+  raidBanner.hidden = !combat?.raidActive;
+  if (combat?.raidActive) {
+    raidBanner.innerHTML =
+      `<span>🚨 襲擊警報：<strong>${raidReasonText}</strong></span>`
+      + `<span>暴走散戶 <strong>${combat.remaining}/${combat.total}</strong></span>`
+      + `<span>護盾 HP <strong>${combat.playerHp}</strong></span>`
+      + `<span>左鍵 / 空白鍵 攻擊</span>`
+      + (lastRaidEventText ? `<span>｜${lastRaidEventText}</span>` : '');
+  }
 
   // Immersive HUD updates
   get('hud-session-label').textContent = marketInfo();
@@ -473,15 +751,21 @@ function renderComedyHud(account: Snapshot | undefined) {
   // Toggle floor vs taipei street quick action strip
   get('floor-strip').hidden = activeScene === 'taipei';
   get('taipei-strip').hidden = activeScene !== 'taipei';
+  get('btn-wpn-pistol').classList.toggle('armed-wpn', activeWeapon === 'pistol');
+  get('btn-wpn-knife').classList.toggle('armed-wpn', activeWeapon === 'knife');
+  get('btn-wpn-fire').hidden = activeWeapon === 'none' && !combat?.raidActive;
   get('btn-panic').classList.toggle('armed', stats.panicArmed);
   get('btn-scene').textContent = activeScene === 'floor' ? '🌬️ 43F天台' : '🏢 回 42F';
   get('btn-taipei').textContent = isHolidayOpen() ? '🏖️ 逛台北（已開放）' : '🏖️ 逛台北（休假）';
 
-  const allNpcStates = buildNpcStates(account);
+  const board = standings ?? rivalLeague.standings(account, liveMarks);
+  const allNpcStates = buildNpcStates(account, board);
   const holidayOpen = isHolidayOpen();
-  const tickerText = holidayOpen
-    ? '休市放假中！轉頭看右側電視牆「哲哲買一億 0050」，或去後方搭電梯逛台北！'
-    : `${sessionInfo.label} · 📺 快訊：哲哲又買入一億 0050！轉頭看右側財經電視牆`;
+  const tickerText = combat?.raidActive
+    ? `🚨 暴動！${raidReasonText} — 按 1 拿手槍 / 按 2 拿西瓜刀、左鍵或空白鍵制服散戶！`
+    : holidayOpen
+      ? '休市放假中！按 Shift 跟巴逆逆/清流君/巴菲特 PK，或搭電梯逛台北！'
+      : `${sessionInfo.label} · 按 Shift 跟巴逆逆/清流君/巴菲特 PK（跌破 -10% 散戶衝進來！）`;
 
   room?.setComedyState({
     scene: activeScene,
@@ -508,9 +792,9 @@ function buildHoldingsTable(account: Snapshot): HTMLElement {
   }
   table.append(head);
 
-  const held = SYMBOLS.filter(s => account.positions[s] > 0);
+  const held = heldSymbols(account);
   for (const symbol of held) {
-    const qty = account.positions[symbol];
+    const qty = account.positions[symbol] ?? 0;
     const mark = displayedQuote(account, symbol)?.price ?? account.quotes[symbol]?.price;
     const hs = holdingStats(account, symbol, mark);
     const cls = hs ? pnlClass(hs.unrealizedPnl) : '';
@@ -539,24 +823,39 @@ function buildHoldingsTable(account: Snapshot): HTMLElement {
 
 function render() {
   const account = current();
+  rivalLeague.step(Date.now(), liveMarks, mode === 'auto' && sessionInfo.tradable);
+  const standings = rivalLeague.standings(account, liveMarks);
+  const raidBreach = rivalLeague.checkNewRaidBreach(standings);
+  if (raidBreach) {
+    triggerRetailRaid(`${raidBreach.name} 績效跌至 ${percent(raidBreach.returnPercent)}（跌破 -10% 門檻）`);
+  }
+
+  renderWatchRows();
   const quotes: Record<string, NonNullable<ReturnType<typeof displayedQuote>>> = {};
   let last = 0;
-  for (const symbol of SYMBOLS) {
-    const quote = displayedQuote(account,symbol);
+  for (const symbol of new Set<string>([...SYMBOLS, stock, ...visibleWatchSymbols, ...heldSymbols(account)])) {
+    const quote = displayedQuote(account, symbol);
     if (quote) {
       quotes[symbol] = quote;
       last = Math.max(last, quote.time);
     }
+    const priceEl = document.getElementById('price-' + symbol);
+    const changeEl = document.getElementById('change-' + symbol);
+    const sparkEl = document.getElementById('spark-' + symbol) as HTMLCanvasElement | null;
+    if (priceEl && changeEl && sparkEl) {
+      const change = quote?.change;
+      priceEl.textContent = money(quote?.price);
+      changeEl.textContent = change === undefined ? '—' : percent(change);
+      changeEl.className = change === undefined ? '' : change >= 0 ? 'up' : 'down';
+      draw(sparkEl, quote?.history ?? [], (change ?? 0) >= 0);
+      sparkEl.closest('.stock-row')?.classList.toggle('chosen', symbol === stock);
+    }
+  }
+  for (const symbol of SYMBOLS) {
+    const quote = quotes[symbol];
     const change = quote?.change;
-    get('price-'+symbol).textContent = money(quote?.price);
-    const label = get('change-'+symbol);
-    label.textContent = change === undefined ? '—' : percent(change);
-    label.className = change === undefined ? '' : change >= 0 ? 'up' : 'down';
-    draw(get<HTMLCanvasElement>('spark-'+symbol),quote?.history ?? [],(change ?? 0)>=0);
-
-    // Sync immersive HUD ticker values
-    get('hud-price-'+symbol).textContent = money(quote?.price);
-    const hudChg = get('hud-chg-'+symbol);
+    get('hud-price-' + symbol).textContent = money(quote?.price);
+    const hudChg = get('hud-chg-' + symbol);
     hudChg.textContent = change === undefined ? '—' : percent(change);
     hudChg.className = change === undefined ? '' : change >= 0 ? 'up' : 'down';
   }
@@ -576,7 +875,7 @@ function render() {
   get('pnl').textContent = account ? signed(account.pnl) : '—';
   get('pnl').className = account?.pnl ? (account.pnl > 0 ? 'up' : 'down') : '';
   const portHoldings = get('portfolio-holdings');
-  const held = account ? SYMBOLS.filter(s => account.positions[s] > 0) : [];
+  const held = heldSymbols(account);
   portHoldings.hidden = held.length === 0;
   if (account && held.length > 0) {
     portHoldings.replaceChildren(buildHoldingsTable(account));
@@ -585,9 +884,10 @@ function render() {
   }
   get('finish').firstChild!.textContent = account?.settled ? '本輪結算 ' : '結束本輪 ';
   get<HTMLButtonElement>('finish').disabled = !account || showingCloses();
-  renderComedyHud(account);
+  renderComedyHud(account, standings);
   if (panel === 'terminal') renderTerminal();
   if (panel === 'book' || panel === 'summary') renderBook();
+  if (panel === 'pk') renderPkLeaderboard(standings);
 }
 
 function closePanel() { if (dialog.open) dialog.close(); }
@@ -611,6 +911,7 @@ const headings: Record<Panel, [string, string]> = {
   fortune: ['BULL ALTAR','台北金牛靈籤'],
   outing: ['HOLIDAY PASS','現在還在交易時段喔！'],
   news: ['BREAKING NEWS · LIVE','華西街財經台：哲哲震撼快訊'],
+  pk: ['TRADER PK · SHIFT','華西街傳奇操盤 PK 戰績榜'],
 };
 
 function action(label: string, fn:()=>void, primary=false) {
@@ -675,6 +976,77 @@ function renderNews() {
   content.append(buttons);
 }
 
+function renderPkLeaderboard(standings: readonly CompetitorStanding[] = rivalLeague.standings(current(), liveMarks)) {
+  if (panel !== 'pk') return;
+  content.replaceChildren();
+  content.append(
+    node(
+      'p',
+      '按下 Shift 可隨時開關戰績榜｜⚠️ 場上 4 位操盤手只要有任一人績效跌破 -10.00%，憤怒散戶就會立刻衝進交易室襲擊！',
+      'pk-meta',
+    ),
+  );
+  const medals = ['🥇', '🥈', '🥉', '💀'];
+  const list = node('div', '', 'pk-list');
+  for (const row of standings) {
+    const card = node(
+      'div',
+      '',
+      `pk-card${row.id === 'player' ? ' is-player' : ''}${row.breachedRaidLine ? ' is-raid' : ''}`,
+    );
+    const top = node('div', '', 'pk-top');
+    const left = document.createElement('div');
+    const title = node('div', '', 'pk-title');
+    title.append(
+      node('span', `${medals[row.rank - 1] ?? '#' + row.rank} #${row.rank}`, 'pk-rank'),
+      document.createTextNode(row.name),
+    );
+    if (row.breachedRaidLine) {
+      title.append(node('span', '🚨 跌破 -10% 暴動線', 'pk-alert'));
+    } else if (row.inDangerZone) {
+      title.append(node('span', '⚠️ 逼近 -10%', 'pk-alert'));
+    }
+    left.append(title, node('div', `${row.title} · ${row.strategy}`, 'pk-role'));
+
+    const statsBox = node('div', '', 'pk-stats');
+    statsBox.append(
+      node('strong', percent(row.returnPercent), pnlClass(row.pnl)),
+      node('small', `淨值 ${money(row.equity)} (${signed(row.pnl)})`, pnlClass(row.pnl)),
+    );
+    top.append(left, statsBox);
+
+    const chips = node('div', '', 'pk-holdings');
+    if (!row.holdings.length) {
+      chips.append(node('span', '100% 現金部位（尚無持股）', 'pk-role'));
+    } else {
+      for (const h of row.holdings.slice(0, 10)) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'pk-chip';
+        chip.textContent = `${h.symbol} ${h.shares}股 (${money(h.price)})`;
+        chip.title = `點擊下單 ${h.symbol}`;
+        chip.onclick = () => selectStock(h.symbol, true);
+        chips.append(chip);
+      }
+    }
+
+    card.append(top, node('p', row.quoteLine, 'pk-quote'), chips);
+    list.append(card);
+  }
+  content.append(list);
+
+  const buttons = node('div', '', 'dialog-actions');
+  buttons.append(
+    action('🚨 模擬 -10% 散戶暴動襲擊', () => {
+      rivalLeague.triggerMemeCrash();
+      closePanel();
+      render();
+    }),
+    action('繼續操盤 PK (Shift)', closePanel, true),
+  );
+  content.append(buttons);
+}
+
 function openPanel(next: Panel) {
   room?.setEnabled(false);
   if (document.pointerLockElement) document.exitPointerLock();
@@ -685,6 +1057,7 @@ function openPanel(next: Panel) {
   if (next === 'book' || next === 'summary') renderBook();
   if (next === 'fortune') renderFortune();
   if (next === 'news') renderNews();
+  if (next === 'pk') renderPkLeaderboard();
   if (next === 'outing') {
     content.append(
       node('p', `目前正處於【${sessionInfo.label}】真實交易時段，大樓外出電梯門禁管制中——美股休市放假時才會自動開放下樓逛台北街頭！想現在切換到「休市放假體驗」並搭電梯出大樓嗎？`, 'dialog-copy'),
@@ -710,7 +1083,7 @@ function openPanel(next: Panel) {
     },true)); content.append(buttons);
   }
   if (next === 'help') {
-    content.innerHTML = '<ol class="guide-list"><li>點擊畫面進入第一人稱視角。用 WASD 移動、滑鼠轉頭、按 F 鍵一鍵切換「沉浸式全螢幕」、按 Tab 鍵開關「我的帳本」，Esc 釋放游標。</li><li>本系統會自動依美東時間切換「盤前 / 盤中 / 盤後 / 24H 夜盤」真實美股報價，僅在週末與美股假日顯示收盤價。</li><li>走近交易桌、同事 NPC、茶水間金牛祭壇、老闆高爾夫魚缸室或 43F 天台逃生門按 E 互動；桌邊還有木魚、濃縮咖啡、命運硬幣與 PANIC 清倉大紅鈕！</li><li>美股休市放假（或手動切至休假模式）時，右後方電梯會解鎖，按 E 即可離開大樓到台北信義街頭買珍奶、吃雞排、玩夾娃娃機！</li></ol>';
+    content.innerHTML = '<ol class="guide-list"><li>點擊畫面進入第一人稱視角。WASD 移動、滑鼠轉頭、按 F 一鍵全螢幕、按 Tab 開關「我的帳本」、按 Shift 查看「巴逆逆 / 清流君 / 巴菲特 PK 戰績榜」。</li><li>交易標的涵蓋美股市值前 3,000 大個股與前 10 大 ETF，可在右側「行情觀察」或交易終端內搜尋代號下單。</li><li>若場上任一位操盤手單輪績效跌至 -10%，憤怒散戶將衝進交易室！按 1 裝備鎮暴手槍、按 2 拿華西街西瓜刀，對準散戶按滑鼠左鍵或空白鍵制服暴民。</li><li>美股休市放假時後方電梯解鎖，可下樓逛台北夜市喝珍奶、吃雞排、玩夾娃娃機！</li></ol>';
   }
   if (next === 'mode') { showModes(); void refreshStatus(); }
 }
@@ -802,7 +1175,7 @@ function triggerPanic() {
     render();
     return;
   }
-  const held = SYMBOLS.filter(s => account.positions[s] > 0);
+  const held = heldSymbols(account);
   if (!held.length) {
     spawnFx('🚨 一股都沒有在慌什麼？');
     toast('🚨 Kevin：「你手上一股都沒有是在恐慌什麼啦？！」');
@@ -811,11 +1184,15 @@ function triggerPanic() {
   }
   let submitted = 0;
   for (const sym of held) {
-    const order = { id: crypto.randomUUID(), symbol: sym, side: 'sell' as const, quantity: account.positions[sym] };
+    const qty = account.positions[sym] ?? 0;
+    if (qty <= 0) continue;
+    ensureAutoSeededSymbol(sym);
+    const order = { id: crypto.randomUUID(), symbol: sym, side: 'sell' as const, quantity: qty };
     if (mode === 'live') {
       if (client.submit(order)) { pendingLiveId = order.id; submitted += 1; }
     } else {
       autoEngine.submit(order);
+      scheduleAutoFillTick(sym);
       submitted += 1;
     }
     latestOrder = order.id;
@@ -875,6 +1252,9 @@ function handleInteract(id: InteractId) {
     case 'tv-news':
       sfx.play('news');
       openPanel('news');
+      return;
+    case 'weapon-rack':
+      equipWeapon(equippedWeapon === 'pistol' ? 'knife' : 'pistol');
       return;
     case 'rooftop-door': {
       const pnl = current()?.pnl ?? 0;
@@ -951,10 +1331,13 @@ function handleInteract(id: InteractId) {
     case 'npc-ahzhe':
     case 'npc-auntie':
     case 'npc-kai':
-    case 'npc-senpai': {
+    case 'npc-senpai':
+    case 'npc-banini':
+    case 'npc-qingliu':
+    case 'npc-buffett': {
       const npcId = id.slice(4) as NpcId;
       npcVariants[npcId] += 1;
-      const npc = buildNpcStates(current())[npcId];
+      const npc = buildNpcStates(current(), rivalLeague.standings(current(), liveMarks))[npcId];
       sfx.play('talk');
       setWhisper(`${npc.name}：${npc.line}`, 8000);
       toast(`${npc.name}：「${npc.line}」`);
@@ -964,12 +1347,50 @@ function handleInteract(id: InteractId) {
   }
 }
 
-function setupTerminal() {
-  content.innerHTML = '<div class="symbols" id="symbols"></div><div class="instrument"><div><small id="instrument-name"></small><strong id="instrument-price"></strong></div><span id="instrument-meta"></span></div><canvas class="chart" id="chart" aria-label="本輪成交價走勢"></canvas><form id="order-form"><div class="sides" id="sides"></div><div class="order-grid"><label for="quantity">委託股數<input type="number" id="quantity" min="1" step="1" value="1" required inputmode="numeric"></label><button type="submit" class="primary" id="submit-order"></button></div></form><p class="account-mini" id="account-mini"></p><p class="order-info" id="order-info" role="status"></p><div class="terminal-gags" id="terminal-gags"></div>';
-  for (const symbol of SYMBOLS) {
-    const b = action(symbol,()=>{ stock=symbol; render(); });
-    b.dataset.stock = symbol; get('symbols').append(b);
+const quickTermSymbols = ['AAPL', 'MSFT', 'NVDA', 'VOO', 'QQQ', 'KO', 'AXP', 'GME'];
+
+function renderTerminalQuickRow() {
+  const host = document.getElementById('symbols');
+  if (!host) return;
+  const shown = quickTermSymbols.includes(stock) ? quickTermSymbols : [...quickTermSymbols.slice(0, 7), stock];
+  host.replaceChildren();
+  for (const sym of shown) {
+    const b = action(sym, () => selectStock(sym));
+    b.type = 'button';
+    b.dataset.stock = sym;
+    b.classList.toggle('chosen', sym === stock);
+    host.append(b);
   }
+}
+
+function renderTerminalSearchResults() {
+  const resultsEl = document.getElementById('term-results');
+  if (!resultsEl) return;
+  const list = termQuery.trim()
+    ? searchInstruments(termQuery, 'all', 18)
+    : searchInstruments('', 'rivals', 14);
+  resultsEl.replaceChildren();
+  for (const item of list) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = `${item.symbol}${item.kind === 'etf' ? ' (ETF)' : ''}`;
+    b.title = `${item.name} · $${item.price.toFixed(2)}`;
+    b.classList.toggle('chosen', item.symbol === stock);
+    b.onclick = () => selectStock(item.symbol);
+    resultsEl.append(b);
+  }
+}
+
+function setupTerminal() {
+  content.innerHTML = '<div class="symbols" id="symbols"></div><div class="terminal-picker"><input type="search" id="term-search" placeholder="搜尋 3,000 檔美股或 10 大 ETF（如 AXP, BAC, VTI, MSTR）…" autocomplete="off"></div><div class="terminal-results" id="term-results"></div><div class="instrument"><div><small id="instrument-name"></small><strong id="instrument-price"></strong></div><span id="instrument-meta"></span></div><canvas class="chart" id="chart" aria-label="本輪成交價走勢"></canvas><form id="order-form"><div class="sides" id="sides"></div><div class="order-grid"><label for="quantity">委託股數<input type="number" id="quantity" min="1" step="1" value="1" required inputmode="numeric"></label><button type="submit" class="primary" id="submit-order"></button></div></form><p class="account-mini" id="account-mini"></p><p class="order-info" id="order-info" role="status"></p><div class="terminal-gags" id="terminal-gags"></div>';
+  const termSearch = get<HTMLInputElement>('term-search');
+  termSearch.value = termQuery;
+  termSearch.oninput = () => {
+    termQuery = termSearch.value;
+    renderTerminalSearchResults();
+  };
+  renderTerminalQuickRow();
+  renderTerminalSearchResults();
   const resumeAuto = action('切回即時報價行情',()=>{
     switchMode('auto');
     openPanel('terminal');
@@ -988,6 +1409,7 @@ function setupTerminal() {
 
   get<HTMLFormElement>('order-form').onsubmit = event => {
     event.preventDefault();
+    ensureAutoSeededSymbol(stock);
     if (Date.now() < sendingUntil || pendingLiveId || tradeBlock(current())) return;
     const quantity = get<HTMLInputElement>('quantity').valueAsNumber;
     if (!Number.isSafeInteger(quantity) || quantity < 1) { toast('請輸入正整數股數'); return; }
@@ -995,7 +1417,10 @@ function setupTerminal() {
     if (mode === 'live') {
       if (!client.submit(order)) { toast('無法送單，請確認行情連線'); return; }
       pendingLiveId = order.id;
-    } else autoEngine.submit(order);
+    } else {
+      autoEngine.submit(order);
+      scheduleAutoFillTick(stock);
+    }
     latestOrder=order.id; sendingUntil=Date.now()+650;
     render(); window.setTimeout(render,700);
   };
@@ -1009,15 +1434,19 @@ function orderDescription(order: Order) {
 }
 
 function renderTerminal() {
+  ensureAutoSeededSymbol(stock);
   const account=current(), quote=displayedQuote(account,stock), change=quote?.change;
   const reference=showingCloses();
   get('dialog-title').textContent = reference ? '休市收盤行情' : `${sessionInfo.label} · 交易終端`;
   get('dialog-eyebrow').textContent = reference ? 'CLOSING PRICES' : 'ORDER TERMINAL';
   get('order-form').hidden=reference;
   get('terminal-resume').hidden = !(mode === 'holiday' && sessionInfo.tradable);
-  get('symbols').querySelectorAll('button').forEach(b=>b.classList.toggle('chosen',b.dataset.stock===stock));
+  renderTerminalQuickRow();
+  renderTerminalSearchResults();
   get('sides').querySelectorAll('button').forEach(b=>b.classList.toggle('chosen',b.dataset.side===side));
-  get('instrument-name').textContent = stock+' / '+companies[stock];
+  const info = getInstrument(stock);
+  const rankTag = info ? (info.kind === 'etf' ? ` [ETF #${info.rank}]` : ` [市值 #${info.rank}]`) : '';
+  get('instrument-name').textContent = stock + ' / ' + companyName(stock) + rankTag;
   get('instrument-price').textContent = money(quote?.price);
   const meta = get('instrument-meta'); meta.replaceChildren(node('span',change === undefined ? '—' : percent(change),(change ?? 0)>=0?'up':'down'),node('small',quote ? reference ? quote.marketDate+' 美東' : clock(quote.time) : '等待報價'));
   const chart=get<HTMLCanvasElement>('chart');
@@ -1069,7 +1498,7 @@ function renderBook() {
 
   content.append(node('p',marketInfo()+' · 淨值 '+money(account.equity)+' · 本輪損益 '+signed(account.pnl),'metadata'));
   content.append(node('h3','持股','book-title'));
-  const held = SYMBOLS.filter(s=>account.positions[s]>0);
+  const held = heldSymbols(account);
   if (!held.length) content.append(node('p','目前沒有持股。','empty'));
   else content.append(buildHoldingsTable(account));
   content.append(node('h3','委託與成交紀錄','book-title'));
@@ -1099,6 +1528,10 @@ function restart() {
   currentWhisper = '';
   whisperUntil = 0;
   activeScene = 'floor';
+  equippedWeapon = 'none';
+  raidReasonText = '';
+  lastRaidEventText = '';
+  rivalLeague = new RivalLeague();
   if (mode !== 'live') {
     autoEngine = new TradingEngine();
     autoSeeded = false;
@@ -1169,6 +1602,26 @@ get('hud-finish').onclick=()=>{
 };
 get('mute-btn').onclick=()=>{ sfx.toggleMute(); render(); };
 
+const watchSearchEl = get<HTMLInputElement>('watch-search');
+watchSearchEl.addEventListener('input', () => {
+  watchQuery = watchSearchEl.value;
+  visibleWatchSymbols = [];
+  render();
+});
+get('watch-tabs').querySelectorAll<HTMLButtonElement>('button').forEach(btn => {
+  btn.onclick = () => {
+    watchCategory = (btn.dataset.cat as WatchCategory) || 'popular';
+    get('watch-tabs').querySelectorAll('button').forEach(b => b.classList.toggle('chosen', b === btn));
+    visibleWatchSymbols = [];
+    render();
+  };
+});
+
+get('hud-pk').onclick=()=>openPanel('pk');
+get('btn-pk').onclick=()=>openPanel('pk');
+get('btn-wpn-pistol').onclick=()=>equipWeapon('pistol', true);
+get('btn-wpn-knife').onclick=()=>equipWeapon('knife', true);
+get('btn-wpn-fire').onclick=()=>performAttack();
 get('btn-tv').onclick=()=>handleInteract('tv-news');
 get('btn-woodfish').onclick=()=>handleInteract('woodfish');
 get('btn-coffee').onclick=()=>handleInteract('coffee');
@@ -1189,6 +1642,12 @@ window.addEventListener('keydown', event => {
   const el = event.target;
   const isEditable = el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
   if (event.altKey || event.metaKey || event.ctrlKey || event.repeat) return;
+  if (event.key === 'Shift' && !isEditable) {
+    event.preventDefault();
+    if (panel === 'pk' && dialog.open) closePanel();
+    else if (!dialog.open) openPanel('pk');
+    return;
+  }
   if (event.code === 'KeyF' && !isEditable && !dialog.open) {
     event.preventDefault();
     toggleImmersive();
@@ -1204,6 +1663,28 @@ window.addEventListener('keydown', event => {
       get('nav-book').classList.add('nav-active');
       get('nav-floor').classList.remove('nav-active');
     }
+    return;
+  }
+  if (!dialog.open && !isEditable) {
+    if (event.code === 'Digit1') {
+      event.preventDefault();
+      equipWeapon('pistol', true);
+      return;
+    }
+    if (event.code === 'Digit2') {
+      event.preventDefault();
+      equipWeapon('knife', true);
+      return;
+    }
+    if (event.code === 'Digit3' || event.code === 'Digit0') {
+      event.preventDefault();
+      equipWeapon('none');
+      return;
+    }
+    if (event.code === 'Space' && (equippedWeapon !== 'none' || room?.getCombatState().raidActive)) {
+      event.preventDefault();
+      performAttack();
+    }
   }
 });
 
@@ -1214,7 +1695,12 @@ try {
       roomTarget = next;
       renderComedyHud(current());
     },
-    onLookMode:locked=>{get('crosshair').hidden=!locked;},
+    onLookMode:locked=>{
+      pointerLocked = locked;
+      renderComedyHud(current());
+    },
+    onAttackInput: performAttack,
+    onRaidEvent: handleRaidEvent,
   });
 } catch (error) { get('fallback').hidden=false; console.error('3D room unavailable',error); }
 
@@ -1238,8 +1724,16 @@ window.setInterval(()=>{
         const tickTime = Math.max(now, lastAutoTickTime + 1);
         lastAutoTickTime = tickTime;
         autoEngine.setMarket('open', tickTime);
-        for (const symbol of SYMBOLS) {
-          autoEngine.tick({ symbol, price: latestUpstreamQuotes[symbol].price, time: tickTime }, tickTime);
+        for (const [symbol, q] of Object.entries(latestUpstreamQuotes)) {
+          if (q && Number.isFinite(q.price) && q.price > 0) {
+            autoEngine.tick({ symbol, price: q.price, time: tickTime }, tickTime);
+          }
+        }
+        const extras = new Set<SymbolId>([stock, ...heldSymbols(autoEngine.snapshot())]);
+        for (const sym of extras) {
+          if (!latestUpstreamQuotes[sym] && liveMarks[sym] > 0) {
+            autoEngine.tick({ symbol: sym, price: liveMarks[sym]!, time: tickTime }, tickTime);
+          }
         }
       }
     }

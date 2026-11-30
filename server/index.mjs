@@ -22,15 +22,19 @@ export function createService({ market, readCloses, readQuotes = quoteReader(), 
     if (origin && !allowed.has(origin)) { response.writeHead(403).end(); return; }
     if (origin) response.setHeader('Access-Control-Allow-Origin', origin);
     response.setHeader('Vary', 'Origin');
-    if (!['/api/status','/api/closes','/api/quotes'].includes(request.url)) { response.writeHead(404).end(); return; }
+    const urlObj = new URL(request.url ?? '/', 'http://localhost');
+    const pathname = urlObj.pathname;
+    if (!['/api/status','/api/closes','/api/quotes'].includes(pathname)) { response.writeHead(404).end(); return; }
     if (request.method !== 'GET') { response.writeHead(405, { Allow: 'GET' }).end(); return; }
-    if (request.url === '/api/closes') {
+    if (pathname === '/api/closes') {
       const result = await readCloses?.();
       response.writeHead(result ? 200 : 503, {'Content-Type':'application/json'});
       response.end(JSON.stringify(result ?? {available:false})); return;
     }
-    if (request.url === '/api/quotes') {
-      const result = await readQuotes?.();
+    if (pathname === '/api/quotes') {
+      const rawSyms = urlObj.searchParams.get('symbols');
+      const extra = rawSyms ? rawSyms.split(',').map(s => s.trim().toUpperCase()).filter(Boolean) : undefined;
+      const result = extra?.length ? await readQuotes?.(extra) : await readQuotes?.();
       response.writeHead(result ? 200 : 503, {'Content-Type':'application/json; charset=utf-8'});
       response.end(JSON.stringify(result ?? {available:false})); return;
     }

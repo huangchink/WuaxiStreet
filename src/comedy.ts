@@ -2,7 +2,7 @@ import type { Snapshot } from './engine.ts'
 import type { UsSession } from './sessions.ts'
 
 export type SceneId = 'floor' | 'rooftop' | 'taipei' | 'yacht' | 'park'
-export type NpcId = 'kevin' | 'ahzhe' | 'auntie' | 'kai' | 'senpai'
+export type NpcId = 'kevin' | 'ahzhe' | 'auntie' | 'kai' | 'senpai' | 'banini' | 'qingliu' | 'buffett'
 export type InteractId =
   | 'terminal'
   | 'woodfish'
@@ -13,6 +13,7 @@ export type InteractId =
   | 'espresso'
   | 'shredder'
   | 'tv-news'
+  | 'weapon-rack'
   | 'rooftop-door'
   | 'taipei-door'
   | 'floor-door'
@@ -28,6 +29,9 @@ export type InteractId =
   | 'npc-auntie'
   | 'npc-kai'
   | 'npc-senpai'
+  | 'npc-banini'
+  | 'npc-qingliu'
+  | 'npc-buffett'
 
 export interface ComedyStats {
   woodfishHits: number
@@ -374,6 +378,51 @@ export function getNpcReaction(id: NpcId, context: NpcContext): NpcState {
         '為什麼我的 AI 模型凌晨三點把公司資金拿去買冷凍豬腩肉期貨啦！！',
         '我訓練了八百層神經網路，結果績效輸給掃地阿姨去行天宮擲筊！！',
         '台北凌晨兩點還在跑美股回測，已經喝掉第六罐能量飲料，看 101 都有兩個塔尖。',
+      ], variant),
+    }
+  }
+
+  if (id === 'banini') {
+    return {
+      id: 'banini',
+      name: '八年級股海女神 巴逆逆',
+      role: '妖股反指標',
+      mood: 'panic',
+      prop: 'phone',
+      line: pickLine([
+        '奇怪！！為什麼我剛 5x 融資歐印買進 GME 跟 MSTR，主力就立刻倒貨砸盤啦？！你們不要偷反著買喔！',
+        '今天一定噴出啦！我剛砍在阿呆谷換手追進 SMCI，這波肯定從賠錢變成華西街首富……欸怎麼又跌停？',
+        '誰叫跟單群組說快跌破 -10% 了？那是黎明前的假摔懂不懂！(狂敲下單鍵)',
+      ], variant),
+    }
+  }
+
+  if (id === 'qingliu') {
+    return {
+      id: 'qingliu',
+      name: '指數化傳教士 清流君',
+      role: '只買大盤 ETF',
+      mood: 'happy',
+      prop: 'clipboard',
+      line: pickLine([
+        '別再畫 K 線了！All-in VTI + VOO + VEA 買下全世界大盤、死抱不賣，主動選股 90% 都會輸給指數！',
+        '按 Shift 看看戰績榜吧，巴逆逆天天追妖股衝進衝出只會幫券商打工，買大盤 ETF 才能安心睡覺！',
+        '連巴菲特都建議散戶買低成本 S&P 500 ETF (VOO/SPY)，還不把你手上的妖股換成大盤？',
+      ], variant),
+    }
+  }
+
+  if (id === 'buffett') {
+    return {
+      id: 'buffett',
+      name: '奧馬哈股神 巴菲特',
+      role: '波克夏前十大滿倉',
+      mood: 'happy',
+      prop: 'can',
+      line: pickLine([
+        '來罐冰櫻桃可口可樂吧！我全倉買進蘋果 AAPL、美國運通 AXP、可口可樂 KO、美銀 BAC 等波克夏前十大，根本懶得看盤！',
+        '別人恐懼我貪婪，別人追妖股被散戶衝進來尋仇時，我在這喝可樂等收股息！',
+        '年輕人，市值前 3,000 檔挑有護城河的買進就對了，我們波克夏前十大持倉已經穩坐排行榜囉。',
       ], variant),
     }
   }
