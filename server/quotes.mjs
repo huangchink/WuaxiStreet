@@ -57,24 +57,30 @@ function parseSymbolChart(symbol, payload, sessionInfo) {
     regularClosesByDate[toEtInfo(regTimeMs).date] = regularClose;
   }
 
-  const sortedDates = Object.keys(regularClosesByDate).sort();
-  const prevDailyClose = sortedDates.length >= 2
-    ? regularClosesByDate[sortedDates[sortedDates.length - 2]]
-    : undefined;
-  const metaPrevClose = Number.isFinite(meta.chartPreviousClose) && meta.chartPreviousClose > 0
-    ? round2(meta.chartPreviousClose)
-    : Number.isFinite(meta.previousClose) && meta.previousClose > 0
-      ? round2(meta.previousClose)
-      : regularClose;
+  const isIntradaySession = sessionInfo.session === 'pre' || sessionInfo.session === 'regular';
+  const completedDates = Object.keys(regularClosesByDate)
+    .filter(d => (isIntradaySession ? d < sessionInfo.etDate : true))
+    .sort();
+  const prevTradingClose = (Number.isFinite(meta.previousClose) && meta.previousClose > 0)
+    ? round2(meta.previousClose)
+    : completedDates.length > 0
+      ? regularClosesByDate[completedDates[completedDates.length - 1]]
+      : (Number.isFinite(meta.chartPreviousClose) && meta.chartPreviousClose > 0)
+        ? round2(meta.chartPreviousClose)
+        : regularClose;
 
   let activePrice = regularClose;
-  let referenceClose = prevDailyClose ?? metaPrevClose;
+  let referenceClose = completedDates.length >= 2
+    ? regularClosesByDate[completedDates[completedDates.length - 2]]
+    : prevTradingClose;
   let marketTime = regTimeMs || points.at(-1)?.time || Date.now();
 
   if (sessionInfo.session === 'regular') {
+    activePrice = Number.isFinite(meta.regularMarketPrice) && meta.regularMarketPrice > 0
+      ? round2(meta.regularMarketPrice)
+      : round2(points.at(-1)?.price ?? regularClose);
+    referenceClose = prevTradingClose;
     const latest = points.at(-1);
-    activePrice = latest && latest.time >= regTimeMs ? round2(latest.price) : regularClose;
-    referenceClose = metaPrevClose;
     if (latest && latest.time > marketTime) marketTime = latest.time;
   } else if (sessionInfo.session === 'pre' || sessionInfo.session === 'post' || sessionInfo.session === 'overnight') {
     const fullday = Number.isFinite(meta.fulldayPrice) && meta.fulldayPrice > 0 ? round2(meta.fulldayPrice) : undefined;
@@ -91,7 +97,21 @@ function parseSymbolChart(symbol, payload, sessionInfo) {
     referenceClose = regularClose;
   }
 
-  const series = points.slice(-59).map(p => round2(p.price));
+  let seriesSource = points;
+  if (sessionInfo.session === 'regular') {
+    const todayRegular = points.filter(p => {
+      const et = toEtInfo(p.time);
+      return et.date === sessionInfo.etDate && et.minutes >= 570;
+    });
+    if (todayRegular.length >= 2) {
+      seriesSource = todayRegular;
+    } else {
+      const todayAny = points.filter(p => toEtInfo(p.time).date === sessionInfo.etDate);
+      if (todayAny.length > 0) seriesSource = todayAny;
+    }
+  }
+
+  const series = seriesSource.slice(-59).map(p => round2(p.price));
   if (series[series.length - 1] !== activePrice) {
     series.push(activePrice);
   }
@@ -142,10 +162,12 @@ export function quoteReader({ request = fetch, clock = Date.now, ttlMs = 3500 } 
       dateMaps[symbol] = parsed.regularClosesByDate;
     }
 
-    const commonDates = Object.keys(dateMaps[SYMBOLS[0]])
+    const isIntraday = sessionInfo.session === 'pre' || sessionInfo.session === 'regular';
+    const allCommon = Object.keys(dateMaps[SYMBOLS[0]])
       .filter(date => SYMBOLS.every(sym => Number.isFinite(dateMaps[sym][date])))
-      .sort()
-      .slice(-5);
+      .sort();
+    const completedCommon = isIntraday ? allCommon.filter(date => date < sessionInfo.etDate) : allCommon;
+    const commonDates = (completedCommon.length > 0 ? completedCommon : allCommon).slice(-5);
 
     const closes = commonDates.map(date => ({
       date,

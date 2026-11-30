@@ -12,6 +12,7 @@ export type InteractId =
   | 'altar'
   | 'espresso'
   | 'shredder'
+  | 'tv-news'
   | 'rooftop-door'
   | 'taipei-door'
   | 'floor-door'
@@ -380,14 +381,10 @@ export function getNpcReaction(id: NpcId, context: NpcContext): NpcState {
   return {
     id: 'senpai',
     name: '43F 天台吹風前輩',
-    role: '2021 山頂駐守',
+    role: '1200 梯山頂冤魂',
     mood: 'neutral',
     prop: 'bento',
-    line: pickLine([
-      '別難過，學長我 2021 年買在山頂吹信義區冷風吹到現在，排骨便當都涼三年了……',
-      '看開點，只要永遠不點開「我的帳本」，法律上就不算真的賠錢。',
-      '101 在前面亮著燈陪我們呢，吹夠風就回去敲兩下電子木魚吧。',
-    ], variant),
+    line: '媽的奪魂巨！國巨買在 1200……買入國巨，來世再聚！',
   }
 }
 
@@ -471,7 +468,7 @@ export function evaluateShiftRoast(account: Snapshot, stats: ComedyStats): Shift
   }
   if (account.pnl >= 150) {
     return {
-      badge: '🛥️ 台北夜盤之狼（吉娃娃分部）',
+      badge: '🛥️ 華西街之狼（吉娃娃分部）',
       title: '大稻埕遊艇香檳已開瓶！今晚消費全由公司買單',
       comment: '這波獲利直接讓風控主管 Kevin 跪著遞毛巾！請立即前往私人遊艇甲板享受人生巔峰。',
       recommendedScene: 'yacht',
@@ -494,4 +491,37 @@ export function evaluateShiftRoast(account: Snapshot, stats: ComedyStats): Shift
     recommendedScene: 'floor',
     statsLine,
   }
+}
+
+export interface ZhezheNewsItem {
+  tag: string
+  headline: string
+  quote: string
+  chyron: string
+}
+
+export const ZHEZHE_NEWS_ITEMS: readonly ZhezheNewsItem[] = [
+  {
+    tag: '🚨 突發快訊 · ETF 巨鯨掃貨',
+    headline: '哲哲又買入一億 0050！！',
+    quote: '「是不能套是不是？巴菲特沒被套過是不是！一億 0050 對帳單直接攤開給你看，這就是全台灣最強分析師的底氣！」',
+    chyron: '快訊》哲哲霸氣亮單：又買入一億 0050！嗆辣開噴：「是不能套是不是？巴菲特沒被套過是不是？」',
+  },
+  {
+    tag: '📈 預告在前 · 一切盡在預告中',
+    headline: '哲哲再砸一億重壓 0050！預告大行情噴出',
+    quote: '「最壞的情況已經過去了！你現在笑我套牢，等 0050 噴出去創歷史新高，你連車尾燈都看不到！」',
+    chyron: '獨家》「是不能套是不是？」哲哲經典雙格神圖鎮守華西街 42F 交易大廳，交易員集體起立致敬！',
+  },
+  {
+    tag: '🏆 鎮廳聖經 · 台灣五十信仰充值',
+    headline: '哲哲豪擲一億買進 0050！全場散戶熱血沸騰',
+    quote: '「買進台灣前五十強績優股哪裡會輸？連股神巴菲特都曾經被套過，抱得住才賺得到大錢！」',
+    chyron: '現場》華西街操盤手盯著哲哲一億 0050 快訊熱淚盈眶，默默看了一眼自己帳上的 1 股 NVDA。',
+  },
+]
+
+export function getZhezheNewsItem(index = 0): ZhezheNewsItem {
+  const len = ZHEZHE_NEWS_ITEMS.length
+  return ZHEZHE_NEWS_ITEMS[((Math.trunc(index) % len) + len) % len]!
 }

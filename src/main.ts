@@ -13,11 +13,12 @@ import {
   evaluateShiftRoast,
   flipDestinyCoin,
   getNpcReaction,
+  getZhezheNewsItem,
 } from './comedy';
 import type { InteractId, NpcId, NpcState, SceneId } from './comedy';
 import { SoundBoard } from './sfx';
 
-type Panel = 'terminal' | 'book' | 'finish' | 'summary' | 'help' | 'mode' | 'fortune' | 'outing';
+type Panel = 'terminal' | 'book' | 'finish' | 'summary' | 'help' | 'mode' | 'fortune' | 'outing' | 'news';
 type Mode = 'auto' | 'holiday' | 'live';
 
 interface UpstreamQuote {
@@ -108,6 +109,7 @@ let summarySceneApplied = false;
 let currentWhisper = '';
 let whisperUntil = 0;
 let immersive = false;
+let newsSlide = 0;
 const npcVariants: Record<NpcId, number> = { kevin: 0, ahzhe: 0, auntie: 0, kai: 0, senpai: 0 };
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
@@ -478,8 +480,8 @@ function renderComedyHud(account: Snapshot | undefined) {
   const allNpcStates = buildNpcStates(account);
   const holidayOpen = isHolidayOpen();
   const tickerText = holidayOpen
-    ? '休市放假中！快去後面搭電梯離開大樓逛台北夜市喝珍奶！'
-    : `${sessionInfo.label} (${sessionInfo.detail}) · 真實美股即時報價連線中`;
+    ? '休市放假中！轉頭看右側電視牆「哲哲買一億 0050」，或去後方搭電梯逛台北！'
+    : `${sessionInfo.label} · 📺 快訊：哲哲又買入一億 0050！轉頭看右側財經電視牆`;
 
   room?.setComedyState({
     scene: activeScene,
@@ -608,6 +610,7 @@ const headings: Record<Panel, [string, string]> = {
   mode: ['MARKET FEED','行情模式'],
   fortune: ['BULL ALTAR','台北金牛靈籤'],
   outing: ['HOLIDAY PASS','現在還在交易時段喔！'],
+  news: ['BREAKING NEWS · LIVE','華西街財經台：哲哲震撼快訊'],
 };
 
 function action(label: string, fn:()=>void, primary=false) {
@@ -641,6 +644,37 @@ function renderFortune() {
   content.append(buttons);
 }
 
+function renderNews() {
+  const item = getZhezheNewsItem(newsSlide);
+  content.replaceChildren();
+  const card = node('div', '', 'news-card');
+  const bar = node('div', '', 'news-live-bar');
+  bar.append(node('span', '● LIVE 現場直播', 'news-live-pill'), node('span', '華西街財經新聞 24H · 0050 巨鯨快訊'));
+  const img = document.createElement('img');
+  img.src = './zhezhe-meme.jpg';
+  img.alt = '哲哲經典梗圖：是不能套是不是 / 巴菲特沒被套過是不是';
+  img.className = 'news-meme';
+  card.append(
+    bar,
+    node('div', item.tag, 'news-tag'),
+    node('h3', item.headline, 'news-headline'),
+    img,
+    node('p', item.quote, 'news-quote'),
+    node('div', item.chyron, 'news-chyron'),
+  );
+  content.append(card);
+  const buttons = node('div', '', 'dialog-actions');
+  buttons.append(
+    action('📺 下一則哲哲金句', () => {
+      newsSlide += 1;
+      sfx.play('news');
+      renderNews();
+    }),
+    action('🔥 信仰充滿回去下單', closePanel, true),
+  );
+  content.append(buttons);
+}
+
 function openPanel(next: Panel) {
   room?.setEnabled(false);
   if (document.pointerLockElement) document.exitPointerLock();
@@ -650,6 +684,7 @@ function openPanel(next: Panel) {
   if (next === 'terminal') setupTerminal();
   if (next === 'book' || next === 'summary') renderBook();
   if (next === 'fortune') renderFortune();
+  if (next === 'news') renderNews();
   if (next === 'outing') {
     content.append(
       node('p', `目前正處於【${sessionInfo.label}】真實交易時段，大樓外出電梯門禁管制中——美股休市放假時才會自動開放下樓逛台北街頭！想現在切換到「休市放假體驗」並搭電梯出大樓嗎？`, 'dialog-copy'),
@@ -836,6 +871,10 @@ function handleInteract(id: InteractId) {
       spawnFx(`📄 碎掉《停損守則》第 ${stats.shredded} 頁 · 膽量 +100%`);
       toast(`📄 哢哢哢！已把《風險控管守則》第 ${stats.shredded} 頁送進碎紙機！`);
       render();
+      return;
+    case 'tv-news':
+      sfx.play('news');
+      openPanel('news');
       return;
     case 'rooftop-door': {
       const pnl = current()?.pnl ?? 0;
@@ -1130,6 +1169,7 @@ get('hud-finish').onclick=()=>{
 };
 get('mute-btn').onclick=()=>{ sfx.toggleMute(); render(); };
 
+get('btn-tv').onclick=()=>handleInteract('tv-news');
 get('btn-woodfish').onclick=()=>handleInteract('woodfish');
 get('btn-coffee').onclick=()=>handleInteract('coffee');
 get('btn-coin').onclick=()=>handleInteract('coin');

@@ -248,7 +248,7 @@ function paintDisplay(canvas: HTMLCanvasElement, slot: number, quotes: Record<st
   const label = (str: string, x: number, y: number, size: number, ink: string, bold = false) => {
     g.fillStyle = ink; g.font = (bold ? 'bold ' : '') + size + 'px Consolas, monospace'; g.fillText(str, x, y);
   };
-  label(q?.referenceOnly ? 'ND  /  REGULAR SESSION CLOSE' : 'ND  /  EQUITIES', 15, 20, 14, '#cde5e9', true);
+  label(q?.referenceOnly ? 'HX  /  REGULAR SESSION CLOSE' : 'HX  /  EQUITIES', 15, 20, 14, '#cde5e9', true);
   label('US  /  USD', w - 90, 20, 13, color);
   if (q?.referenceOnly) {
     label(ticker, 26, 112, 64, '#e7f3f2', true);
@@ -682,9 +682,12 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     [chairX, chairZ, .98, .92],
     [plantX, plantZ, .97, .85],
     [-3.92, -3.07, 2.58, 1.2],
-    [-4.55, -.85, 2.4, 1.25],
-    [-6.8, 2.55, 1.6, 1.25],
-    [-6.75, 4.95, 1.65, 1.45],
+    [-5.6, -.85, 2.4, 1.25],
+    [-10.15, 2.6, 1.6, 1.25],
+    [-10.1, 5.8, 1.65, 1.45],
+    [7.42, -.65, 1.15, 2.55],
+    [8.45, -.65, .82, 1.6],
+    [10.66, .65, 1.05, 6.4],
   ]) {
     const shadow = mesh(new THREE.PlaneGeometry(w, d), shadowMat, x!, .009, z!, floorGroup);
     shadow.rotation.x = -Math.PI / 2;
@@ -853,22 +856,27 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
 
   function canStand(x: number, z: number): boolean {
     if (currentScene === 'floor') {
-      if (x < -7.45 || x > 7.45 || z < -4.34 || z > 7.36) return false;
+      if (x < -10.78 || x > 10.78 || z < -4.34 || z > 11.48) return false;
       // Main desk
       if (x > -1.92 && x < 1.78 && z > -1.80 && z < -.15) return false;
       // Printer credenza
       if (x > -5.21 && x < -2.64 && z > -3.55 && z < -2.61) return false;
       // Quant Kai's desk
-      if (x > -5.75 && x < -3.35 && z > -1.65 && z < -.10) return false;
+      if (x > -6.80 && x < -4.40 && z > -1.65 && z < -.10) return false;
       // Pantry espresso counter
-      if (x > -7.65 && x < -5.95 && z > 1.90 && z < 3.20) return false;
+      if (x > -11.0 && x < -9.25 && z > 1.95 && z < 3.25) return false;
       // Golden Bull Altar
-      if (x > -7.65 && x < -5.80 && z > 4.20 && z < 5.70) return false;
-      // Boss office front & west partitions (doorway open z ∈ [2.65, 4.25])
-      if (x > 3.72 && z > 1.92 && z < 2.48) return false;
-      if (x > 3.72 && x < 4.28 && z > 4.18) return false;
-      if (Math.hypot(x - 4.85, z - 6.45) <= .55) return false;
-      if (Math.hypot(x - 6.85, z - 4.4) <= .50) return false;
+      if (x > -11.0 && x < -9.15 && z > 5.05 && z < 6.55) return false;
+      // East News Media Console + Viewing Lounge Sofa + Coffee Table
+      if (x > 10.05 && z > -2.65 && z < 3.95) return false;
+      if (x > 6.82 && x < 7.98 && z > -1.95 && z < .65) return false;
+      if (x > 8.05 && x < 8.85 && z > -1.48 && z < .18) return false;
+      // Boss office front & west partitions (doorway open z ∈ [5.55, 7.35])
+      if (x > 5.92 && z > 4.72 && z < 5.28) return false;
+      if (x > 5.92 && x < 6.48 && z > 4.95 && z < 5.62) return false;
+      if (x > 5.92 && x < 6.48 && z > 7.28) return false;
+      if (Math.hypot(x - 7.35, z - 9.8) <= .58) return false;
+      if (Math.hypot(x - 9.65, z - 7.4) <= .52) return false;
       return Math.hypot(x - chairX, z - chairZ) > .48 && Math.hypot(x - plantX, z - plantZ) > .46;
     }
     if (currentScene === 'rooftop') {
@@ -925,21 +933,23 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       faceBillboard(world.floorKevin);
 
       // Ah-Zhe pacing
-      const azX = Math.sin(t * .55) * 2.1;
-      const azDir = Math.cos(t * .55) >= 0 ? Math.PI / 2 : -Math.PI / 2;
-      world.ahzhe.root.position.set(azX, 0, 2.95);
+      const azX = Math.sin(t * .5) * 3.0;
+      const azDir = Math.cos(t * .5) >= 0 ? Math.PI / 2 : -Math.PI / 2;
+      world.ahzhe.root.position.set(azX, 0, 3.35);
       world.ahzhe.root.rotation.y = azDir;
       world.ahzhe.leftArm.rotation.x = Math.sin(t * 4.4) * .35;
       world.ahzhe.rightArm.rotation.x = -.45 + Math.cos(t * 4.4) * .2;
       faceBillboard(world.ahzhe);
 
       // Cleaning Auntie sweeping
-      const auX = -.3 + Math.sin(t * .26) * 2.55;
-      const auDir = Math.cos(t * .26) >= 0 ? Math.PI / 2 : -Math.PI / 2;
-      world.floorAuntie.root.position.set(auX, 0, 4.95);
+      const auX = -.5 + Math.sin(t * .24) * 3.8;
+      const auDir = Math.cos(t * .24) >= 0 ? Math.PI / 2 : -Math.PI / 2;
+      world.floorAuntie.root.position.set(auX, 0, 6.95);
       world.floorAuntie.root.rotation.y = auDir;
       world.floorAuntie.rightArm.rotation.z = Math.sin(t * 3.1) * .16;
       faceBillboard(world.floorAuntie);
+
+      if (world.updateNewsBroadcast(Math.floor(nowMs / 4000))) dirty = true;
 
       // Quant Kai alternating desk typing and crouching under desk
       const crouching = Math.floor(t / 8) % 3 === 2;
@@ -986,6 +996,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     } else if (currentScene === 'rooftop') {
       world.rooftopFan.rotation.y += dt * 4.2;
       faceBillboard(world.senpai);
+      faceBillboard(world.silentSenpai);
       moved = true;
     } else if (currentScene === 'taipei') {
       world.taipeiAhzhe.leftArm.rotation.x = Math.sin(t * 5.2) * .32;

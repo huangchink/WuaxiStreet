@@ -7,6 +7,7 @@ import {
   evaluateShiftRoast,
   flipDestinyCoin,
   getNpcReaction,
+  getZhezheNewsItem,
 } from '../src/comedy.ts'
 import { classifyUsSession } from '../src/sessions.ts'
 import { quoteReader } from '../server/quotes.mjs'
@@ -113,6 +114,51 @@ test('quoteReader 依時段選用盤前/夜盤 fulldayPrice 或收盤價，且�
   assert.equal(calls, 6)
 })
 
+test('quoteReader 盤中漲跌幅以 previousClose 為主，不被 5d chartPreviousClose 污染', async () => {
+  const now = Date.parse('2026-11-30T15:30:00Z') // Monday 10:30 ET (regular)
+  const reader = quoteReader({
+    clock: () => now,
+    request: async url => {
+      const symbol = new URL(url).pathname.split('/').pop()
+      const prevClose = symbol === 'NVDA' ? 150.49 : symbol === 'AAPL' ? 358.54 : 492.85
+      const fiveDaysAgo = symbol === 'NVDA' ? 125.53 : symbol === 'AAPL' ? 342.56 : 484.52
+      const regPrice = symbol === 'NVDA' ? 148.23 : symbol === 'AAPL' ? 355.59 : 493.65
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          chart: {
+            result: [{
+              meta: {
+                regularMarketPrice: regPrice,
+                regularMarketTime: Math.floor(now / 1000),
+                previousClose: prevClose,
+                chartPreviousClose: fiveDaysAgo,
+              },
+              timestamp: [
+                Math.floor(Date.parse('2026-11-27T17:58:00Z') / 1000),
+                Math.floor(Date.parse('2026-11-30T14:32:00Z') / 1000),
+                Math.floor(Date.parse('2026-11-30T15:28:00Z') / 1000),
+              ],
+              indicators: {
+                quote: [{ close: [prevClose, regPrice + 0.5, regPrice] }],
+              },
+            }],
+          },
+        }),
+      }
+    },
+  })
+
+  const res = await reader()
+  assert.equal(res.session.session, 'regular')
+  assert.equal(res.quotes.NVDA.price, 148.23)
+  assert.equal(res.quotes.NVDA.referenceClose, 150.49)
+  assert.ok(Math.abs(res.quotes.NVDA.changePercent - ((148.23 / 150.49 - 1) * 100)) < 0.001)
+  assert.deepEqual(res.quotes.NVDA.series, [148.73, 148.23])
+  assert.equal(res.closes.at(-1).date, '2026-11-27')
+})
+
 test('NPC 會隨帳戶損益與台北場景切換心情與對話', () => {
   const happyKevin = getNpcReaction('kevin', {
     account: makeSnapshot({ pnl: 120 }),
@@ -177,6 +223,20 @@ test('NPC 會隨帳戶損益與台北場景切換心情與對話', () => {
     scene: 'floor',
   })
   assert.match(brokeAuntie.line, /沒錢/)
+
+  const senpai = getNpcReaction('senpai', {
+    account: makeSnapshot(),
+    mode: 'auto',
+    session: 'regular',
+    scene: 'rooftop',
+  })
+  assert.match(senpai.line, /奪魂巨.*國巨買在 1200.*買入國巨，來世再聚/)
+
+  const news0 = getZhezheNewsItem(0)
+  assert.match(news0.headline, /哲哲.*一億.*0050/)
+  assert.match(news0.quote, /是不能套是不是/)
+  assert.match(news0.quote, /巴菲特沒被套過是不是/)
+  assert.equal(getZhezheNewsItem(-1).headline.length > 0, true)
 })
 
 test('結算稱號評分函式能正確辨識各種玩家流派與台北結局場景', () => {
@@ -225,7 +285,7 @@ test('結算稱號評分函式能正確辨識各種玩家流派與台北結局�
     }),
     { ...baseStats, woodfishHits: 4, coffees: 2, shredded: 1 },
   )
-  assert.equal(bigWin.badge, '🛥️ 台北夜盤之狼（吉娃娃分部）')
+  assert.equal(bigWin.badge, '🛥️ 華西街之狼（吉娃娃分部）')
   assert.equal(bigWin.recommendedScene, 'yacht')
   assert.match(bigWin.statsLine, /敲木魚 4 次/)
 })

@@ -8,6 +8,7 @@ export type SoundEffect =
   | 'shout'
   | 'pop'
   | 'talk'
+  | 'news'
 
 const MUTE_KEY = 'night-desk:muted'
 
@@ -147,6 +148,11 @@ export class SoundBoard {
           break
         case 'talk':
           this.tone(ctx, 'sine', 490, 610, 0, 0.075, 0.06)
+          break
+        case 'news':
+          this.tone(ctx, 'triangle', 587.33, 587.33, 0, 0.1, 0.1)
+          this.tone(ctx, 'triangle', 783.99, 783.99, 0.09, 0.1, 0.1)
+          this.tone(ctx, 'triangle', 1174.66, 1174.66, 0.18, 0.24, 0.11)
           break
       }
     } catch {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getZhezheNewsItem } from './comedy.ts';
 import type { InteractId, NpcId, NpcState, SceneId } from './comedy.ts';
 
 export interface InteractSpot {
@@ -80,6 +81,7 @@ export interface DynamicWorldHandles {
   taipeiAhzhe: NpcRig;
   kai: NpcRig;
   senpai: NpcRig;
+  silentSenpai: NpcRig;
   woodfishMallet: THREE.Group;
   luckyCoin: THREE.Mesh;
   panicCover: THREE.Group;
@@ -98,6 +100,7 @@ export interface DynamicWorldHandles {
   updateMarquee: (text: string, alarm: boolean) => void;
   updateRooftopSign: (unlocked: boolean) => void;
   updateElevatorSign: (holidayOpen: boolean) => void;
+  updateNewsBroadcast: (slot: number) => boolean;
   updateNpcBubble: (rig: NpcRig, state: NpcState) => void;
 }
 
@@ -180,6 +183,172 @@ function paintNpcBubbleCanvas(canvas: HTMLCanvasElement, state: NpcState): void 
   g.fillStyle = '#f1f0eb';
   g.font = '23px "Microsoft JhengHei", "Segoe UI", sans-serif';
   wrapText(g, state.line, 18, 86, w - 36, 32, 3);
+}
+
+function paintZhezheMemePoster(canvas: HTMLCanvasElement, img: HTMLImageElement | null): void {
+  const g = canvas.getContext('2d')!;
+  const { width: w, height: h } = canvas;
+  g.fillStyle = '#15120e';
+  g.fillRect(0, 0, w, h);
+
+  // Ornate gold gallery border
+  g.strokeStyle = '#d8b15a';
+  g.lineWidth = 8;
+  g.strokeRect(4, 4, w - 8, h - 8);
+  g.strokeStyle = '#7c5d25';
+  g.lineWidth = 2;
+  g.strokeRect(14, 14, w - 28, h - 28);
+
+  // Title banner
+  g.fillStyle = '#241b12';
+  g.fillRect(16, 16, w - 32, 42);
+  g.fillStyle = '#ffd56b';
+  g.font = 'bold 18px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  g.fillText('《華西街鎮廳神圖 · 哲哲兩大靈魂拷問》', 26, 44);
+
+  const imgX = 20;
+  const imgY = 64;
+  const imgW = w - 40;
+  const imgH = h - 84;
+  if (img && img.complete && img.naturalWidth > 0) {
+    g.drawImage(img, imgX, imgY, imgW, imgH);
+  } else {
+    // Immediate stylized fallback before ./zhezhe-meme.jpg finishes decoding
+    const halfH = Math.floor((imgH - 12) / 2);
+    for (let p = 0; p < 2; p++) {
+      const py = imgY + p * (halfH + 12);
+      g.fillStyle = '#132842';
+      g.fillRect(imgX, py, imgW, halfH);
+      g.strokeStyle = '#4e79a8';
+      g.lineWidth = 2;
+      g.strokeRect(imgX, py, imgW, halfH);
+      g.fillStyle = '#f5f6f8';
+      g.font = 'bold 26px "Microsoft JhengHei", "Segoe UI", sans-serif';
+      g.fillText(p === 0 ? '是不能套是不是' : '巴菲特沒被套過是不是', imgX + 26, py + halfH - 26);
+    }
+  }
+}
+
+function paintNewsBroadcastCanvas(
+  canvas: HTMLCanvasElement,
+  img: HTMLImageElement | null,
+  slot: number,
+): void {
+  const g = canvas.getContext('2d')!;
+  const { width: w, height: h } = canvas;
+  const item = getZhezheNewsItem(slot);
+
+  g.fillStyle = '#0c131d';
+  g.fillRect(0, 0, w, h);
+
+  // Top studio header bar
+  const topGrad = g.createLinearGradient(0, 0, w, 0);
+  topGrad.addColorStop(0, '#18263a');
+  topGrad.addColorStop(0.6, '#141c28');
+  topGrad.addColorStop(1, '#7a171c');
+  g.fillStyle = topGrad;
+  g.fillRect(0, 0, w, 64);
+
+  g.fillStyle = '#ffd56b';
+  g.font = 'bold 24px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  g.fillText('📺 華西街財經新聞台 HUAXI FINANCIAL NEWS', 24, 41);
+
+  g.fillStyle = '#d82924';
+  g.fillRect(w - 228, 12, 204, 40);
+  g.fillStyle = '#ffffff';
+  g.font = 'bold 20px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  g.fillText('● LIVE 現場直播', w - 210, 39);
+
+  // Left anchor feed featuring the uploaded Zhe-Zhe meme panels
+  const feedX = 26;
+  const feedY = 80;
+  const feedW = 516;
+  const feedH = 368;
+  g.fillStyle = '#0f243d';
+  g.fillRect(feedX, feedY, feedW, feedH);
+  g.strokeStyle = '#38587a';
+  g.lineWidth = 3;
+  g.strokeRect(feedX, feedY, feedW, feedH);
+
+  if (img && img.complete && img.naturalWidth > 0) {
+    const mode = ((slot % 3) + 3) % 3;
+    const nw = img.naturalWidth;
+    const nh = img.naturalHeight;
+    if (mode === 0) {
+      g.drawImage(img, 0, 0, nw, nh * 0.5, feedX + 4, feedY + 4, feedW - 8, feedH - 8);
+    } else if (mode === 1) {
+      g.drawImage(img, 0, nh * 0.5, nw, nh * 0.5, feedX + 4, feedY + 4, feedW - 8, feedH - 8);
+    } else {
+      const paneW = (feedW - 14) / 2;
+      g.drawImage(img, 0, 0, nw, nh * 0.5, feedX + 4, feedY + 4, paneW, feedH - 8);
+      g.drawImage(img, 0, nh * 0.5, nw, nh * 0.5, feedX + 10 + paneW, feedY + 4, paneW, feedH - 8);
+    }
+  } else {
+    g.fillStyle = '#18375c';
+    g.fillRect(feedX + 10, feedY + 10, feedW - 20, feedH - 20);
+    g.fillStyle = '#f5f6f8';
+    g.font = 'bold 30px "Microsoft JhengHei", "Segoe UI", sans-serif';
+    g.fillText('「是不能套是不是？」', feedX + 95, feedY + 150);
+    g.fillText('「巴菲特沒被套過是不是！」', feedX + 55, feedY + 215);
+  }
+
+  // Right breaking news headline & 100M 0050 trade ticket box
+  const rx = 562;
+  const ry = 80;
+  const rw = 436;
+  const rh = 368;
+  g.fillStyle = '#131b24';
+  g.fillRect(rx, ry, rw, rh);
+  g.strokeStyle = '#d6362e';
+  g.lineWidth = 3;
+  g.strokeRect(rx, ry, rw, rh);
+
+  g.fillStyle = '#d6362e';
+  g.fillRect(rx + 16, ry + 16, rw - 32, 34);
+  g.fillStyle = '#ffffff';
+  g.font = 'bold 18px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  g.fillText(item.tag, rx + 26, ry + 39);
+
+  g.fillStyle = '#ffffff';
+  g.font = 'bold 30px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  g.fillText('哲哲霸氣宣布：', rx + 18, ry + 92);
+
+  g.fillStyle = '#ffd56b';
+  g.font = 'bold 44px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  g.fillText('又買入一億 0050！', rx + 16, ry + 148);
+
+  // Order ticket card
+  g.fillStyle = '#1b2733';
+  g.fillRect(rx + 16, ry + 170, rw - 32, 74);
+  g.strokeStyle = '#3f5973';
+  g.lineWidth = 2;
+  g.strokeRect(rx + 16, ry + 170, rw - 32, 74);
+  g.fillStyle = '#73d6aa';
+  g.font = 'bold 20px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  g.fillText('買進標的：元大台灣50 (0050)', rx + 28, ry + 200);
+  g.fillStyle = '#ffa069';
+  g.fillText('成交總額：NT$ 100,000,000', rx + 28, ry + 230);
+
+  g.fillStyle = '#e8ecef';
+  g.font = '21px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  wrapText(g, item.quote, rx + 18, ry + 276, rw - 36, 28, 3);
+
+  // Bottom breaking chyron bar
+  g.fillStyle = '#18212b';
+  g.fillRect(0, 468, w, h - 468);
+  g.fillStyle = '#f2cf7e';
+  g.fillRect(0, 464, w, 4);
+  g.fillStyle = '#c82320';
+  g.fillRect(0, 468, 178, h - 468);
+  g.fillStyle = '#ffffff';
+  g.font = 'bold 26px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  g.fillText('突發快訊', 34, 514);
+  g.font = 'bold 16px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  g.fillText('BREAKING NEWS', 22, 544);
+
+  g.fillStyle = '#ffd56b';
+  g.font = 'bold 24px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  wrapText(g, item.chyron, 198, 510, w - 216, 32, 2);
 }
 
 function createNpcRig(
@@ -347,42 +516,42 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
   const crimsonScreen = kit.unlit(0xd95f59);
 
   // =========================================================================
-  // 1. FLOOR EXPANSION (Pantry + Altar + Boss Office + Quant Kai + Desk Props)
+  // 1. FLOOR EXPANSION (Pantry + Altar + News TV Lounge + Boss Office + Kai)
   // =========================================================================
   const floor = groups.floor;
 
-  // Extended room shell around original core (z = -4.72 stays front window)
+  // Extended spacious room shell around original core (z = -4.72 stays front window)
   const floorColors = [0x565652, 0x5e5c56, 0x545450, 0x605d56].map(v => kit.material(v, 0.83));
-  kit.box(0, -0.12, 1.5, 16.0, 0.21, 13.0, matte, 0, 0, 0, floor);
-  for (let i = 0; i < 58; i++) {
-    const x = -7.8 + i * 0.273;
-    for (let j = -1; j <= 5; j++) {
+  kit.box(0, -0.12, 3.6, 22.8, 0.21, 17.0, matte, 0, 0, 0, floor);
+  for (let i = 0; i < 82; i++) {
+    const x = -11.05 + i * 0.273;
+    for (let j = -1; j <= 7; j++) {
       const z = -4.67 + j * 2.42 + (i % 3) * 0.78;
-      if (z > 7.75 || z < -5.2) continue;
+      if (z > 11.85 || z < -5.2) continue;
       kit.box(x, -0.006, z, 0.269, 0.019, 2.413, floorColors[(i + j + 5) % 4], 0, 0, 0, floor);
     }
   }
-  // Ceiling, Back Wall, East Wall, West Window Sill & Mullions
-  kit.box(0, 3.7, 1.5, 16.0, 0.18, 12.8, darkWall, 0, 0, 0, floor);
-  kit.box(0, 1.82, 7.75, 16.0, 3.64, 0.18, darkWall, 0, 0, 0, floor);
-  kit.box(7.85, 1.82, 1.5, 0.16, 3.64, 12.8, darkWall, 0, 0, 0, floor);
-  kit.box(-7.85, 0.22, 1.5, 0.17, 0.44, 12.6, darkWall, 0, 0, 0, floor);
-  kit.box(-7.84, 0.445, 1.5, 0.24, 0.055, 12.6, iron, 0, 0, 0, floor);
-  kit.box(0, 0.22, -4.72, 15.8, 0.44, 0.17, darkWall, 0, 0, 0, floor);
-  kit.box(0, 0.445, -4.69, 15.8, 0.055, 0.26, iron, 0, 0, 0, floor);
-  kit.box(0, 3.42, -4.7, 15.8, 0.046, 0.1, windowSeal, 0, 0, 0, floor);
-  for (let i = -1; i <= 9; i++) {
-    const x = -6.2 + i * 1.55;
-    if (x < -7.85 || x > 7.85) continue;
+  // Ceiling, Back Wall (z = 11.9), East Wall (x = 11.2), West Window Sill & Mullions (x = -11.2)
+  kit.box(0, 3.7, 3.6, 22.8, 0.18, 16.8, darkWall, 0, 0, 0, floor);
+  kit.box(0, 1.82, 11.9, 22.6, 3.64, 0.18, darkWall, 0, 0, 0, floor);
+  kit.box(11.2, 1.82, 3.6, 0.16, 3.64, 16.8, darkWall, 0, 0, 0, floor);
+  kit.box(-11.2, 0.22, 3.6, 0.17, 0.44, 16.7, darkWall, 0, 0, 0, floor);
+  kit.box(-11.19, 0.445, 3.6, 0.24, 0.055, 16.7, iron, 0, 0, 0, floor);
+  kit.box(0, 0.22, -4.72, 22.4, 0.44, 0.17, darkWall, 0, 0, 0, floor);
+  kit.box(0, 0.445, -4.69, 22.4, 0.055, 0.26, iron, 0, 0, 0, floor);
+  kit.box(0, 3.42, -4.7, 22.4, 0.046, 0.1, windowSeal, 0, 0, 0, floor);
+  for (let i = -7; i <= 7; i++) {
+    const x = i * 1.55;
+    if (Math.abs(x) > 11.15) continue;
     kit.box(x, 2.02, -4.72, 0.075, 3.2, 0.13, windowSeal, 0, 0, 0, floor);
     kit.box(x - 0.026, 2.02, -4.648, 0.012, 3.2, 0.012, paleIron, 0, 0, 0, floor);
   }
-  for (let z = -4.72; z < 7.8; z += 1.65) {
-    kit.box(-7.85, 2.02, z, 0.14, 3.2, 0.075, windowSeal, 0, 0, 0, floor);
+  for (let z = -4.72; z < 11.95; z += 1.66) {
+    kit.box(-11.2, 2.02, z, 0.14, 3.2, 0.075, windowSeal, 0, 0, 0, floor);
   }
-  for (const x of [-5.8, -2.1, 1.9, 5.7]) {
-    kit.box(x, 3.47, 1.2, 0.16, 0.07, 11.0, black, 0, 0, 0, floor);
-    kit.box(x, 3.426, 1.2, 0.075, 0.016, 10.85, warmWhite, 0, 0, 0, floor);
+  for (const x of [-8.4, -4.2, 0, 4.2, 8.4]) {
+    kit.box(x, 3.47, 3.5, 0.16, 0.07, 15.0, black, 0, 0, 0, floor);
+    kit.box(x, 3.426, 3.5, 0.075, 0.016, 14.85, warmWhite, 0, 0, 0, floor);
   }
 
   // Main terminal interactable (original workstation center)
@@ -506,11 +675,11 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     hrDeskBox,
   ).rotation.y = 0.18;
 
-  // Quant Engineer Kai's Desk (-4.55, 0, -0.85)
-  kit.box(-4.55, 0.77, -0.85, 2.1, 0.07, 1.0, walnut, 0, 0, 0, floor);
-  kit.box(-5.4, 0.37, -0.85, 0.08, 0.72, 0.85, iron, 0, 0, 0, floor);
-  kit.box(-3.7, 0.37, -0.85, 0.08, 0.72, 0.85, iron, 0, 0, 0, floor);
-  for (const mx of [-4.95, -4.15]) {
+  // Quant Engineer Kai's Desk (-5.6, 0, -0.85)
+  kit.box(-5.6, 0.77, -0.85, 2.1, 0.07, 1.0, walnut, 0, 0, 0, floor);
+  kit.box(-6.45, 0.37, -0.85, 0.08, 0.72, 0.85, iron, 0, 0, 0, floor);
+  kit.box(-4.75, 0.37, -0.85, 0.08, 0.72, 0.85, iron, 0, 0, 0, floor);
+  for (const mx of [-6.0, -5.2]) {
     kit.box(mx, 1.15, -1.16, 0.7, 0.44, 0.05, shell, 0, 0, 0, floor);
     kit.mesh(new THREE.PlaneGeometry(0.64, 0.38), crimsonScreen, mx, 1.15, -1.13, floor);
   }
@@ -519,32 +688,32 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
   kit.mesh(
     new THREE.PlaneGeometry(1.15, 0.28),
     kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(kaiSign) })),
-    -4.55,
+    -5.6,
     1.56,
     -1.15,
     floor,
   );
   // Stacked energy drink cans
   for (let i = 0; i < 6; i++) {
-    const cx = -3.88 + (i % 3) * 0.095;
+    const cx = -4.93 + (i % 3) * 0.095;
     const cy = i >= 3 ? 0.99 : 0.87;
     kit.mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.12, 10), kit.material(0x41cf95, 0.3, 0.5), cx, cy, -0.58, floor);
   }
 
-  // Pantry & Golden Bull Altar (West Zone: x around -6.7, z = 2.55 & 4.95)
+  // Pantry & Golden Bull Altar (West Zone: x around -10.1, z = 2.6 & 5.8)
   // Broken Espresso Counter
-  kit.box(-6.8, 0.42, 2.55, 1.25, 0.84, 0.92, kit.material(0x3a4147, 0.75), 0, 0, 0, floor);
-  kit.box(-6.8, 0.86, 2.55, 1.32, 0.05, 0.98, walnut, 0, 0, 0, floor);
-  kit.box(-6.85, 1.15, 2.55, 0.52, 0.52, 0.45, kit.material(0x7c868a, 0.3, 0.7), 0, 0, 0, floor);
-  kit.box(-6.54, 1.14, 2.55, 0.09, 0.16, 0.18, black, 0, 0, 0, floor);
+  kit.box(-10.15, 0.42, 2.6, 1.25, 0.84, 0.92, kit.material(0x3a4147, 0.75), 0, 0, 0, floor);
+  kit.box(-10.15, 0.86, 2.6, 1.32, 0.05, 0.98, walnut, 0, 0, 0, floor);
+  kit.box(-10.2, 1.15, 2.6, 0.52, 0.52, 0.45, kit.material(0x7c868a, 0.3, 0.7), 0, 0, 0, floor);
+  kit.box(-9.89, 1.14, 2.6, 0.09, 0.16, 0.18, black, 0, 0, 0, floor);
   const espressoSign = kit.canvasOf(384, 120);
   paintSignCanvas(espressoSign, '義式咖啡機（故障報修中）', '用力拍兩下還能擠出濃縮', '#ffa069');
   const esSignMesh = kit.mesh(
     new THREE.PlaneGeometry(0.92, 0.29),
     kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(espressoSign) })),
-    -6.16,
+    -9.5,
     1.62,
-    2.55,
+    2.6,
     floor,
   );
   esSignMesh.rotation.y = Math.PI / 2;
@@ -552,39 +721,39 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     id: 'espresso',
     label: '硬拍故障咖啡機沖雙倍濃縮',
     scene: 'floor',
-    x: -6.5,
+    x: -9.8,
     y: 1.15,
-    z: 2.55,
-    radius: 2.35,
+    z: 2.6,
+    radius: 2.5,
   });
 
   // Golden Bull Faith Altar
   const altarRed = kit.material(0x7e2524, 0.85);
-  kit.box(-6.75, 0.41, 4.95, 1.32, 0.82, 1.15, walnut, 0, 0, 0, floor);
-  kit.box(-6.75, 0.84, 4.95, 1.38, 0.05, 1.22, altarRed, 0, 0, 0, floor);
+  kit.box(-10.1, 0.41, 5.8, 1.32, 0.82, 1.15, walnut, 0, 0, 0, floor);
+  kit.box(-10.1, 0.84, 5.8, 1.38, 0.05, 1.22, altarRed, 0, 0, 0, floor);
   // Bull statue facing east (+x)
-  kit.box(-6.8, 1.05, 4.95, 0.48, 0.28, 0.24, brass, 0, 0, 0, floor);
-  kit.box(-6.5, 1.16, 4.95, 0.2, 0.22, 0.22, brass, 0, 0, -0.18, floor);
-  kit.rod(-6.45, 1.25, 4.86, -6.34, 1.38, 4.78, 0.022, brass, floor);
-  kit.rod(-6.45, 1.25, 5.04, -6.34, 1.38, 5.12, 0.022, brass, floor);
-  for (const lz of [4.86, 5.04]) {
-    for (const lx of [-6.96, -6.62]) {
+  kit.box(-10.15, 1.05, 5.8, 0.48, 0.28, 0.24, brass, 0, 0, 0, floor);
+  kit.box(-9.85, 1.16, 5.8, 0.2, 0.22, 0.22, brass, 0, 0, -0.18, floor);
+  kit.rod(-9.8, 1.25, 5.71, -9.69, 1.38, 5.63, 0.022, brass, floor);
+  kit.rod(-9.8, 1.25, 5.89, -9.69, 1.38, 5.97, 0.022, brass, floor);
+  for (const lz of [5.71, 5.89]) {
+    for (const lx of [-10.31, -9.97]) {
       kit.box(lx, 0.9, lz, 0.055, 0.14, 0.055, brass, 0, 0, 0, floor);
     }
   }
   // Incense burner + 3 sticks
-  kit.mesh(new THREE.CylinderGeometry(0.085, 0.068, 0.1, 14), brass, -6.28, 0.91, 4.95, floor);
+  kit.mesh(new THREE.CylinderGeometry(0.085, 0.068, 0.1, 14), brass, -9.63, 0.91, 5.8, floor);
   for (const dz of [-0.028, 0, 0.028]) {
-    kit.rod(-6.28, 0.95, 4.95 + dz, -6.26, 1.21, 4.95 + dz, 0.005, kit.material(0xa04839, 0.8), floor);
-    kit.box(-6.26, 1.22, 4.95 + dz, 0.015, 0.018, 0.015, kit.unlit(0xff6b3d), 0, 0, 0, floor);
+    kit.rod(-9.63, 0.95, 5.8 + dz, -9.61, 1.21, 5.8 + dz, 0.005, kit.material(0xa04839, 0.8), floor);
+    kit.box(-9.61, 1.22, 5.8 + dz, 0.015, 0.018, 0.015, kit.unlit(0xff6b3d), 0, 0, 0, floor);
   }
   // Two packs of Green Kuai-Kuai ("乖乖" keeps stocks green!)
   const kuaiCanvas = kit.canvasOf(160, 200);
   paintSignCanvas(kuaiCanvas, '乖乖', '美股全綠', '#73d6aa', '#1f5e39');
   const kuaiMat = kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(kuaiCanvas) }));
-  for (const kz of [4.55, 5.34]) {
-    kit.box(-6.32, 0.97, kz, 0.14, 0.22, 0.18, kit.material(0x2f874f, 0.6), 0, 0, 0, floor);
-    const front = kit.mesh(new THREE.PlaneGeometry(0.16, 0.2), kuaiMat, -6.245, 0.97, kz, floor);
+  for (const kz of [5.4, 6.19]) {
+    kit.box(-9.67, 0.97, kz, 0.14, 0.22, 0.18, kit.material(0x2f874f, 0.6), 0, 0, 0, floor);
+    const front = kit.mesh(new THREE.PlaneGeometry(0.16, 0.2), kuaiMat, -9.595, 0.97, kz, floor);
     front.rotation.y = Math.PI / 2;
   }
   const altarSign = kit.canvasOf(440, 128);
@@ -592,9 +761,9 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
   const altarSignMesh = kit.mesh(
     new THREE.PlaneGeometry(1.18, 0.34),
     kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(altarSign) })),
-    -7.4,
+    -10.75,
     1.72,
-    4.95,
+    5.8,
     floor,
   );
   altarSignMesh.rotation.y = Math.PI / 2;
@@ -602,45 +771,146 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     id: 'altar',
     label: '參拜金牛祭壇抽今日運勢籤',
     scene: 'floor',
-    x: -6.35,
+    x: -9.7,
     y: 1.05,
-    z: 4.95,
-    radius: 2.35,
+    z: 5.8,
+    radius: 2.5,
   });
 
-  // Boss's Fishbowl Office (East Back Zone: x >= 4.0, z >= 2.2)
-  // Front partition z = 2.2
-  kit.box(5.92, 0.45, 2.2, 3.85, 0.9, 0.12, darkWall, 0, 0, 0, floor);
-  kit.box(5.92, 3.25, 2.2, 3.85, 0.78, 0.12, darkWall, 0, 0, 0, floor);
-  for (const mx of [4.0, 5.28, 6.56, 7.82]) {
-    kit.box(mx, 1.9, 2.2, 0.08, 2.3, 0.12, windowSeal, 0, 0, 0, floor);
+  // East-North Financial News Broadcast Lounge & Zhe-Zhe Classic Meme Gallery
+  const mediaConsoleMat = kit.material(0x2d353b, 0.75);
+  const loungeLeatherMat = kit.material(0x293138, 0.82);
+  kit.box(11.08, 1.82, 0.65, 0.14, 3.3, 6.8, shell, 0, 0, 0, floor);
+  for (const tz of [-2.72, 1.56, 4.02]) {
+    kit.box(11.0, 1.82, tz, 0.04, 3.3, 0.05, brass, 0, 0, 0, floor);
   }
-  // West partition x = 4.0 (doorway open between z = 2.65 and z = 4.25)
-  kit.box(4.0, 1.82, 2.42, 0.12, 3.64, 0.46, darkWall, 0, 0, 0, floor);
-  kit.box(4.0, 3.25, 3.45, 0.12, 0.78, 1.65, darkWall, 0, 0, 0, floor);
-  kit.box(4.0, 0.45, 6.0, 0.12, 0.9, 3.5, darkWall, 0, 0, 0, floor);
-  kit.box(4.0, 3.25, 6.0, 0.12, 0.78, 3.5, darkWall, 0, 0, 0, floor);
-  for (const mz of [4.25, 5.45, 6.65]) {
-    kit.box(4.0, 1.9, mz, 0.12, 2.3, 0.08, windowSeal, 0, 0, 0, floor);
+  kit.box(10.66, 0.34, 0.65, 0.76, 0.68, 6.2, mediaConsoleMat, 0, 0, 0, floor);
+  kit.box(10.66, 0.7, 0.65, 0.82, 0.05, 6.28, walnut, 0, 0, 0, floor);
+  for (const sz of [-2.82, 1.52]) {
+    kit.box(10.66, 1.15, sz, 0.34, 0.86, 0.34, black, 0, 0, 0, floor);
+    kit.box(10.48, 1.32, sz, 0.02, 0.22, 0.22, brass, 0, 0, 0, floor);
+    kit.box(10.48, 0.98, sz, 0.02, 0.26, 0.26, iron, 0, 0, 0, floor);
+  }
+
+  // Channel header banner above Giant News TV
+  const newsHeaderCanvas = kit.canvasOf(512, 96);
+  paintSignCanvas(newsHeaderCanvas, '🔴 ON AIR · 華西街財經新聞台', '24H 實況快訊：哲哲又買入一億 0050', '#ff6b63', '#150d10');
+  kit.box(11.02, 3.32, -0.65, 0.06, 0.48, 2.58, black, 0, 0, 0, floor);
+  const newsHeaderMesh = kit.mesh(
+    new THREE.PlaneGeometry(2.45, 0.42),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(newsHeaderCanvas) })),
+    10.96,
+    3.32,
+    -0.65,
+    floor,
+  );
+  newsHeaderMesh.rotation.y = -Math.PI / 2;
+
+  // Giant 190" News Broadcast TV (opaque CanvasTexture so both WebGL2 and canvasProjector render it)
+  kit.box(11.02, 1.96, -0.65, 0.09, 2.38, 4.22, shell, 0, 0, 0, floor);
+  kit.box(10.99, 1.96, -0.65, 0.03, 2.3, 4.14, black, 0, 0, 0, floor);
+  const tvScreenCanvas = kit.canvasOf(1024, 576);
+  const tvScreenMap = kit.texture(tvScreenCanvas);
+  const tvScreenMesh = kit.mesh(
+    new THREE.PlaneGeometry(4.08, 2.26),
+    kit.keep(new THREE.MeshBasicMaterial({ map: tvScreenMap })),
+    10.96,
+    1.96,
+    -0.65,
+    floor,
+  );
+  tvScreenMesh.rotation.y = -Math.PI / 2;
+
+  // Gold-Framed Classic Zhe-Zhe Meme Gallery Poster right beside the News TV
+  kit.box(11.02, 1.98, 2.78, 0.08, 2.36, 1.82, brass, 0, 0, 0, floor);
+  kit.box(10.99, 1.98, 2.78, 0.03, 2.24, 1.7, black, 0, 0, 0, floor);
+  const memePosterCanvas = kit.canvasOf(512, 680);
+  const memePosterMap = kit.texture(memePosterCanvas);
+  const memePosterMesh = kit.mesh(
+    new THREE.PlaneGeometry(1.64, 2.18),
+    kit.keep(new THREE.MeshBasicMaterial({ map: memePosterMap })),
+    10.96,
+    1.98,
+    2.78,
+    floor,
+  );
+  memePosterMesh.rotation.y = -Math.PI / 2;
+
+  const memePlaqueCanvas = kit.canvasOf(420, 100);
+  paintSignCanvas(memePlaqueCanvas, '🖼️ 鎮廳梗圖：哲哲名言錄', '按 E 放大瞻仰：是不能套是不是！', '#ffd56b', '#1b150e');
+  const memePlaqueMesh = kit.mesh(
+    new THREE.PlaneGeometry(1.5, 0.34),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(memePlaqueCanvas) })),
+    10.96,
+    3.34,
+    2.78,
+    floor,
+  );
+  memePlaqueMesh.rotation.y = -Math.PI / 2;
+
+  // Lounge Sofa & Coffee Table facing the News TV
+  kit.box(7.42, 0.32, -0.65, 0.82, 0.28, 2.3, loungeLeatherMat, 0, 0, 0, floor);
+  kit.box(7.06, 0.58, -0.65, 0.16, 0.52, 2.3, loungeLeatherMat, 0, 0, 0, floor);
+  kit.box(7.42, 0.48, -1.75, 0.82, 0.34, 0.16, loungeLeatherMat, 0, 0, 0, floor);
+  kit.box(7.42, 0.48, 0.45, 0.82, 0.34, 0.16, loungeLeatherMat, 0, 0, 0, floor);
+  kit.box(8.45, 0.36, -0.65, 0.56, 0.05, 1.4, walnut, 0, 0, 0, floor);
+  kit.box(8.45, 0.18, -1.2, 0.48, 0.34, 0.05, iron, 0, 0, 0, floor);
+  kit.box(8.45, 0.18, -0.1, 0.48, 0.34, 0.05, iron, 0, 0, 0, floor);
+
+  spots.push(
+    {
+      id: 'tv-news',
+      label: '📺 收看財經快訊：哲哲又買入一億 0050',
+      scene: 'floor',
+      x: 10.85,
+      y: 1.85,
+      z: -0.65,
+      radius: 5.2,
+    },
+    {
+      id: 'tv-news',
+      label: '🖼️ 瞻仰哲哲經典梗圖：是不能套是不是',
+      scene: 'floor',
+      x: 10.85,
+      y: 1.85,
+      z: 2.78,
+      radius: 4.8,
+    },
+  );
+
+  // Boss's Fishbowl Office (East Back Zone: x >= 6.2, z >= 5.0)
+  // Front partition z = 5.0
+  kit.box(8.7, 0.45, 5.0, 5.0, 0.9, 0.12, darkWall, 0, 0, 0, floor);
+  kit.box(8.7, 3.25, 5.0, 5.0, 0.78, 0.12, darkWall, 0, 0, 0, floor);
+  for (const mx of [6.2, 7.45, 8.7, 9.95, 11.15]) {
+    kit.box(mx, 1.9, 5.0, 0.08, 2.3, 0.12, windowSeal, 0, 0, 0, floor);
+  }
+  // West partition x = 6.2 (doorway open between z = 5.55 and z = 7.35)
+  kit.box(6.2, 1.82, 5.28, 0.12, 3.64, 0.56, darkWall, 0, 0, 0, floor);
+  kit.box(6.2, 3.25, 6.45, 0.12, 0.78, 1.8, darkWall, 0, 0, 0, floor);
+  kit.box(6.2, 0.45, 9.6, 0.12, 0.9, 4.5, darkWall, 0, 0, 0, floor);
+  kit.box(6.2, 3.25, 9.6, 0.12, 0.78, 4.5, darkWall, 0, 0, 0, floor);
+  for (const mz of [7.35, 8.85, 10.35]) {
+    kit.box(6.2, 1.9, mz, 0.12, 2.3, 0.08, windowSeal, 0, 0, 0, floor);
   }
   const bossPlaque = kit.canvasOf(384, 96);
   paintSignCanvas(bossPlaque, '執行長高爾夫魚缸室', '員工禁入（除非你賠光了）', '#f2cf7e');
   const bossPlaqueMesh = kit.mesh(
     new THREE.PlaneGeometry(0.95, 0.24),
     kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(bossPlaque) })),
-    3.92,
+    6.12,
     2.62,
-    3.45,
+    6.45,
     floor,
   );
   bossPlaqueMesh.rotation.y = -Math.PI / 2;
 
   // Putting Green + Decorative Boss
-  kit.box(5.95, 0.018, 4.4, 2.3, 0.02, 0.74, kit.material(0x2f7c4a, 0.92), 0, 0, 0, floor);
-  kit.mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.025, 14), black, 5.0, 0.022, 4.4, floor);
-  kit.rod(5.0, 0.03, 4.4, 5.0, 0.62, 4.4, 0.01, paleIron, floor);
-  kit.box(5.06, 0.56, 4.4, 0.12, 0.08, 0.015, kit.material(0xdc4a3e, 0.6), 0, 0, 0, floor);
-  kit.mesh(new THREE.SphereGeometry(0.026, 8, 8), kit.material(0xffffff, 0.4), 6.25, 0.04, 4.4, floor);
+  kit.box(8.65, 0.018, 7.4, 2.8, 0.02, 0.84, kit.material(0x2f7c4a, 0.92), 0, 0, 0, floor);
+  kit.mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.025, 14), black, 7.5, 0.022, 7.4, floor);
+  kit.rod(7.5, 0.03, 7.4, 7.5, 0.62, 7.4, 0.01, paleIron, floor);
+  kit.box(7.56, 0.56, 7.4, 0.12, 0.08, 0.015, kit.material(0xdc4a3e, 0.6), 0, 0, 0, floor);
+  kit.mesh(new THREE.SphereGeometry(0.026, 8, 8), kit.material(0xffffff, 0.4), 8.95, 0.04, 7.4, floor);
   // Boss figure with putter
   const bossRig = createNpcRig(kit, floor, 'senpai', {
     shirt: 0x202938,
@@ -649,87 +919,87 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     hair: 0xbac2c8,
     tie: 0xd24c44,
   });
-  bossRig.root.position.set(6.85, 0, 4.4);
+  bossRig.root.position.set(9.65, 0, 7.4);
   bossRig.root.rotation.y = -Math.PI / 2;
   bossRig.bubbleCanvas.width = 512;
   paintSignCanvas(bossRig.bubbleCanvas, '總裁（果嶺推桿中）', '「風險你們扛，獎金我來領！」', '#f2cf7e');
   bossRig.bubbleMap.needsUpdate = true;
   kit.rod(0.05, -0.45, 0.05, 0.05, -1.16, 0.38, 0.01, paleIron, bossRig.rightArm);
 
-  // Industrial Paper Shredder (4.85, 0, 6.45)
-  kit.box(4.85, 0.44, 6.45, 0.66, 0.88, 0.52, shell, 0, 0, 0, floor);
-  kit.box(4.85, 0.9, 6.45, 0.62, 0.06, 0.46, iron, 0, 0, 0, floor);
-  kit.box(4.85, 0.94, 6.45, 0.42, 0.02, 0.05, black, 0, 0, 0, floor);
-  kit.box(4.85, 1.0, 6.45, 0.28, 0.16, 0.015, kit.material(0xf0ece0, 0.9), 0, 0, 0.08, floor);
+  // Industrial Paper Shredder (7.35, 0, 9.8)
+  kit.box(7.35, 0.44, 9.8, 0.66, 0.88, 0.52, shell, 0, 0, 0, floor);
+  kit.box(7.35, 0.9, 9.8, 0.62, 0.06, 0.46, iron, 0, 0, 0, floor);
+  kit.box(7.35, 0.94, 9.8, 0.42, 0.02, 0.05, black, 0, 0, 0, floor);
+  kit.box(7.35, 1.0, 9.8, 0.28, 0.16, 0.015, kit.material(0xf0ece0, 0.9), 0, 0, 0.08, floor);
   const shredSign = kit.canvasOf(384, 112);
   paintSignCanvas(shredSign, '《風險控管守則》回收處', '工業級碎紙機（停損是什麼？）', '#ffa069');
   kit.mesh(
     new THREE.PlaneGeometry(0.86, 0.25),
-    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(shredSign) })),
-    4.85,
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(shredSign), side: THREE.DoubleSide })),
+    7.35,
     1.32,
-    6.45,
+    9.8,
     floor,
   );
   spots.push({
     id: 'shredder',
     label: '把風險控管手冊塞進碎紙機',
     scene: 'floor',
-    x: 4.85,
+    x: 7.35,
     y: 0.92,
-    z: 6.45,
-    radius: 2.3,
+    z: 9.8,
+    radius: 2.5,
   });
 
-  // Back Escape Door to Rooftop (left: x = -1.35, z = 7.66)
-  kit.box(-1.35, 1.24, 7.65, 1.32, 2.48, 0.12, iron, 0, 0, 0, floor);
-  kit.box(-1.35, 1.2, 7.61, 1.14, 2.34, 0.08, kit.material(0x4f5a61, 0.5, 0.4), 0, 0, 0, floor);
-  kit.box(-1.79, 1.16, 7.54, 0.16, 0.04, 0.06, paleIron, 0, 0, 0, floor);
+  // Back Escape Door to Rooftop (left: x = -1.8, z = 11.8)
+  kit.box(-1.8, 1.24, 11.8, 1.32, 2.48, 0.12, iron, 0, 0, 0, floor);
+  kit.box(-1.8, 1.2, 11.76, 1.14, 2.34, 0.08, kit.material(0x4f5a61, 0.5, 0.4), 0, 0, 0, floor);
+  kit.box(-2.24, 1.16, 11.69, 0.16, 0.04, 0.06, paleIron, 0, 0, 0, floor);
   const rooftopSignCanvas = kit.canvasOf(512, 112);
   const rooftopSignMap = kit.texture(rooftopSignCanvas);
   kit.mesh(
     new THREE.PlaneGeometry(1.48, 0.32),
     kit.keep(new THREE.MeshBasicMaterial({ map: rooftopSignMap, side: THREE.DoubleSide })),
-    -1.35,
+    -1.8,
     2.78,
-    7.62,
+    11.77,
     floor,
   ).rotation.y = Math.PI;
   spots.push({
     id: 'rooftop-door',
     label: '推開 43F 信義天台逃生門吹風',
     scene: 'floor',
-    x: -1.35,
+    x: -1.8,
     y: 1.35,
-    z: 7.5,
-    radius: 2.45,
+    z: 11.65,
+    radius: 2.6,
   });
 
-  // Back Elevator to Taipei Street (right: x = 1.45, z = 7.66)
-  kit.box(1.45, 1.26, 7.65, 1.65, 2.52, 0.12, iron, 0, 0, 0, floor);
-  kit.box(1.06, 1.2, 7.6, 0.7, 2.36, 0.07, kit.material(0x8c979e, 0.35, 0.65), 0, 0, 0, floor);
-  kit.box(1.84, 1.2, 7.6, 0.7, 2.36, 0.07, kit.material(0x8c979e, 0.35, 0.65), 0, 0, 0, floor);
-  kit.box(1.45, 1.2, 7.58, 0.03, 2.36, 0.08, black, 0, 0, 0, floor);
-  kit.box(2.38, 1.18, 7.59, 0.14, 0.24, 0.05, shell, 0, 0, 0, floor);
-  kit.box(2.38, 1.21, 7.56, 0.04, 0.04, 0.02, teal, 0, 0, 0, floor);
+  // Back Elevator to Taipei Street (right: x = 1.8, z = 11.8)
+  kit.box(1.8, 1.26, 11.8, 1.65, 2.52, 0.12, iron, 0, 0, 0, floor);
+  kit.box(1.41, 1.2, 11.75, 0.7, 2.36, 0.07, kit.material(0x8c979e, 0.35, 0.65), 0, 0, 0, floor);
+  kit.box(2.19, 1.2, 11.75, 0.7, 2.36, 0.07, kit.material(0x8c979e, 0.35, 0.65), 0, 0, 0, floor);
+  kit.box(1.8, 1.2, 11.73, 0.03, 2.36, 0.08, black, 0, 0, 0, floor);
+  kit.box(2.73, 1.18, 11.74, 0.14, 0.24, 0.05, shell, 0, 0, 0, floor);
+  kit.box(2.73, 1.21, 11.71, 0.04, 0.04, 0.02, teal, 0, 0, 0, floor);
   const elevatorSignCanvas = kit.canvasOf(512, 112);
   const elevatorSignMap = kit.texture(elevatorSignCanvas);
   kit.mesh(
     new THREE.PlaneGeometry(1.64, 0.34),
     kit.keep(new THREE.MeshBasicMaterial({ map: elevatorSignMap, side: THREE.DoubleSide })),
-    1.45,
+    1.8,
     2.78,
-    7.62,
+    11.77,
     floor,
   ).rotation.y = Math.PI;
   spots.push({
     id: 'taipei-door',
     label: '搭電梯下樓逛台北街頭（休市放假專用）',
     scene: 'floor',
-    x: 1.45,
+    x: 1.8,
     y: 1.35,
-    z: 7.5,
-    radius: 2.55,
+    z: 11.65,
+    radius: 2.7,
   });
 
   // Floor NPCs
@@ -760,14 +1030,14 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     skin: 0xebc6a8,
     hair: 0x222024,
   });
-  ahzhe.root.position.set(0, 0, 2.9);
+  ahzhe.root.position.set(0, 0, 3.35);
   spots.push({
     id: 'npc-ahzhe',
     label: '偷聽實習生冥燈阿哲喊單',
     scene: 'floor',
     x: 0,
     y: 1.5,
-    z: 2.9,
+    z: 3.35,
     radius: 2.6,
     anchor: ahzhe.root,
     yOffset: 1.45,
@@ -780,7 +1050,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     hair: 0x453e3d,
     apron: true,
   });
-  floorAuntie.root.position.set(-1.2, 0, 4.9);
+  floorAuntie.root.position.set(-1.2, 0, 6.95);
   // Rolling mop bucket attached beside Auntie
   kit.box(0.45, 0.24, 0.15, 0.36, 0.36, 0.34, kit.material(0xe1bd44, 0.55), 0, 0, 0, floorAuntie.root);
   spots.push({
@@ -789,7 +1059,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     scene: 'floor',
     x: -1.2,
     y: 1.5,
-    z: 4.9,
+    z: 6.95,
     radius: 2.6,
     anchor: floorAuntie.root,
     yOffset: 1.45,
@@ -802,13 +1072,13 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     hair: 0x1a1a1d,
     glasses: true,
   });
-  kai.root.position.set(-4.55, 0, -0.05);
+  kai.root.position.set(-5.6, 0, -0.05);
   kai.root.rotation.y = Math.PI;
   spots.push({
     id: 'npc-kai',
     label: '關心隔壁崩潰的量化工程師阿凱',
     scene: 'floor',
-    x: -4.55,
+    x: -5.6,
     y: 1.35,
     z: -0.05,
     radius: 2.6,
@@ -1125,7 +1395,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
   kit.box(-0.48, 1.35, 5.68, 0.82, 2.5, 0.08, kit.material(0x88959d, 0.35, 0.6), 0, 0, 0, taipei);
   kit.box(0.48, 1.35, 5.68, 0.82, 2.5, 0.08, kit.material(0x88959d, 0.35, 0.6), 0, 0, 0, taipei);
   const taipeiBackSign = kit.canvasOf(460, 112);
-  paintSignCanvas(taipeiBackSign, '🏢 NIGHTDESK 台北信義總部', '按 E 搭電梯回 42F 交易大廳', '#ffa069');
+  paintSignCanvas(taipeiBackSign, '🏢 華西街操盤手 台北總部', '按 E 搭電梯回 42F 交易大廳', '#ffa069');
   kit.mesh(
     new THREE.PlaneGeometry(1.85, 0.42),
     kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(taipeiBackSign), side: THREE.DoubleSide })),
@@ -1320,7 +1590,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     lastMarqueeKey = key;
     paintSignCanvas(
       marqueeCanvas,
-      alarm ? '🚨 EMERGENCY PANIC ALARM 🚨' : 'NIGHTDESK TAIPEI // 台北信義 42F 美股桌',
+      alarm ? '🚨 EMERGENCY PANIC ALARM 🚨' : '華西街操盤手 // HUAXI ST. DESK · 42F',
       text,
       alarm ? '#ff5f57' : '#ffa069',
       alarm ? '#290d0e' : '#0b141b',
@@ -1356,6 +1626,36 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     elevatorSignMap.needsUpdate = true;
   }
 
+  let memeLoaded = false;
+  let memeDirty = false;
+  let lastNewsSlot = -1;
+  let memeImg: HTMLImageElement | null = null;
+  if (typeof Image !== 'undefined') {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      memeImg = img;
+      memeLoaded = true;
+      memeDirty = true;
+    };
+    img.src = './zhezhe-meme.jpg';
+  }
+  paintZhezheMemePoster(memePosterCanvas, null);
+  paintNewsBroadcastCanvas(tvScreenCanvas, null, 0);
+
+  function updateNewsBroadcast(slot: number): boolean {
+    if (!memeDirty && slot === lastNewsSlot) return false;
+    if (memeDirty && memeLoaded) {
+      paintZhezheMemePoster(memePosterCanvas, memeImg);
+      memePosterMap.needsUpdate = true;
+    }
+    lastNewsSlot = slot;
+    memeDirty = false;
+    paintNewsBroadcastCanvas(tvScreenCanvas, memeImg, slot);
+    tvScreenMap.needsUpdate = true;
+    return true;
+  }
+
   function updateNpcBubble(rig: NpcRig, state: NpcState): void {
     const key = `${state.mood}|${state.prop}|${state.line}`;
     if (key === rig.lastKey) return;
@@ -1370,6 +1670,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
   updateMarquee('按 E 使用終端、敲木魚、擲硬幣或逛台北！', false);
   updateRooftopSign(false);
   updateElevatorSign(false);
+  updateNewsBroadcast(0);
 
   return {
     groups,
@@ -1390,6 +1691,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     taipeiAhzhe,
     kai,
     senpai,
+    silentSenpai,
     woodfishMallet,
     luckyCoin,
     panicCover,
@@ -1408,6 +1710,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     updateMarquee,
     updateRooftopSign,
     updateElevatorSign,
+    updateNewsBroadcast,
     updateNpcBubble,
   };
 }
