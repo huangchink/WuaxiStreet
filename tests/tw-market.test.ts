@@ -8,6 +8,7 @@ import {
   TW_TPEX_STOCKS,
   TW_TWSE_STOCKS,
   displaySymbol,
+  formatTwLabel,
   getTwInstrument,
   searchTwInstruments,
 } from '../src/tw-universe.ts'
@@ -35,6 +36,11 @@ test('台股上市／上櫃與 ETF 清單齊全且可用中文名稱與代號搜
   assert.equal(displaySymbol('2330.TW'), '2330')
   assert.equal(displaySymbol('8069.TWO'), '8069')
   assert.equal(displaySymbol('AAPL'), 'AAPL')
+  assert.equal(formatTwLabel('2330.TW'), '台積電')
+  assert.equal(formatTwLabel('2317.TW'), '鴻海')
+  assert.equal(formatTwLabel('0050.TW'), '0050')
+  assert.equal(formatTwLabel('00713.TW'), '00713')
+  assert.equal(formatTwLabel('AAPL'), 'AAPL')
 
   const tsmcMatches = searchTwInstruments('台積電', 'all', 5)
   assert.equal(tsmcMatches[0]?.symbol, '2330.TW')
@@ -143,9 +149,19 @@ test('台股 PK 規則：清流君嚴格 75% 0050 / 25% 00713、巴菲特隨機�
   const buffett = board.find(r => r.id === 'buffett')!
   assert.ok(buffett.topSymbols.length >= 5)
   assert.ok(buffett.topSymbols.every(s => TW_VALUE_CANDIDATES.includes(s)))
+  // 個股顯示中文名稱，不顯示 4 碼代號
+  for (const { symbol: sym } of league.getBuffettWeights().slice(0, 3)) {
+    assert.ok(buffett.strategy.includes(formatTwLabel(sym)), `Expected stock name ${formatTwLabel(sym)} in ${buffett.strategy}`)
+    assert.ok(!buffett.strategy.includes(displaySymbol(sym)), `Unexpected numeric code ${displaySymbol(sym)} in ${buffett.strategy}`)
+  }
+  for (const h of buffett.holdings.slice(0, 4)) {
+    assert.ok(buffett.holdingsSummary.includes(formatTwLabel(h.symbol)))
+    assert.ok(!buffett.holdingsSummary.includes(displaySymbol(h.symbol) + ' '))
+  }
 
   const banini = board.find(r => r.id === 'banini')!
   assert.ok(banini.topSymbols.some(s => TW_BANINI_MEME_SYMBOLS.includes(s)))
+  assert.ok(banini.quoteLine.includes('國巨') || !/\b2327\b/.test(banini.quoteLine))
 
   assert.equal(league.checkNewRaidBreach(board), null)
   league.triggerMemeCrash()

@@ -1,5 +1,5 @@
 import type { Snapshot } from './engine.ts'
-import { displaySymbol, getTwInstrument, isTwSymbol } from './tw-universe.ts'
+import { formatTwLabel, getTwInstrument, isTwSymbol } from './tw-universe.ts'
 import { getInstrument } from './universe.ts'
 
 export type MarketMode = 'us' | 'tw'
@@ -189,7 +189,7 @@ export class RivalLeague {
       this.qingliuWeights = TW_QINGLIU_WEIGHTS
       this.memePool = TW_BANINI_MEME_SYMBOLS
       this.baniniActiveSymbols = ['2327.TW', '2603.TW', '3231.TW']
-      this.baniniNote = '5x 融資追高 2327 · 2603 · 3231，台股航海王與 AI 飆股這波一定噴出去！'
+      this.baniniNote = `5x 融資追高 ${this.baniniActiveSymbols.map(formatTwLabel).join(' · ')}，台股航海王與 AI 飆股這波一定噴出去！`
     } else {
       this.buffettWeights = BUFFETT_WEIGHTS
       this.qingliuWeights = QINGLIU_WEIGHTS
@@ -276,7 +276,7 @@ export class RivalLeague {
     // FOMO chasing top + stop-loss whipsaw drift toward -30% raid threshold
     const slip = round2(this.startingCash * (0.015 + (this.baniniChurnCount % 3) * 0.004))
     this.baniniWhipsawLoss = Math.min(this.startingCash - 50, round2(this.baniniWhipsawLoss + slip))
-    this.baniniNote = `剛砍在阿呆谷賣掉 ${displaySymbol(dropped)}，反手 5x 融資追高 ${displaySymbol(added)}！這次穩了吧？！`
+    this.baniniNote = `剛砍在阿呆谷賣掉 ${formatTwLabel(dropped)}，反手 5x 融資追高 ${formatTwLabel(added)}！這次穩了吧？！`
   }
 
   triggerMemeCrash(): void {
@@ -337,7 +337,7 @@ export class RivalLeague {
     const playerEquity = playerAccount ? round2(playerAccount.cash + playerMarkedHoldings) : playerStart
 
     const isTw = this.market === 'tw'
-    const buffettPickedLabel = this.buffettWeights.slice(0, 3).map(w => displaySymbol(w.symbol)).join('・')
+    const buffettPickedLabel = this.buffettWeights.slice(0, 3).map(w => formatTwLabel(w.symbol)).join('・')
     const rawRows: Omit<CompetitorStanding, 'rank'>[] = [
       this.buildRow(
         'player',
@@ -348,7 +348,7 @@ export class RivalLeague {
         playerEquity,
         playerHoldings,
         playerHoldings.length
-          ? `目前重倉 ${displaySymbol(playerHoldings[0]!.symbol)}，目標幹掉股神！`
+          ? `目前重倉 ${formatTwLabel(playerHoldings[0]!.symbol)}，目標幹掉股神！`
           : '手握現金觀望中，準備一舉超車三大傳奇！',
       ),
       this.buildRow(
@@ -404,7 +404,7 @@ export class RivalLeague {
     const pnl = round2(equity - start)
     const returnPercent = start > 0 ? round2((pnl / start) * 100) : 0
     const summary = holdings.length
-      ? holdings.slice(0, 4).map(h => `${displaySymbol(h.symbol)} ${h.shares}股`).join(' · ') + (holdings.length > 4 ? ` 等 ${holdings.length} 檔` : '')
+      ? holdings.slice(0, 4).map(h => `${formatTwLabel(h.symbol)} ${h.shares}股`).join(' · ') + (holdings.length > 4 ? ` 等 ${holdings.length} 檔` : '')
       : '100% 現金部位'
     return {
       id,

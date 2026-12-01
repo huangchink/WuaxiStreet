@@ -26,6 +26,7 @@ import {
   TW_ALL_INSTRUMENTS,
   TW_POPULAR_SYMBOLS,
   displaySymbol,
+  formatTwLabel,
   getTwInstrument,
   isTwSymbol,
   searchTwInstruments,
@@ -1233,9 +1234,11 @@ function renderPkLeaderboard(standings: readonly CompetitorStanding[] = activeLe
         const chip = document.createElement('button');
         chip.type = 'button';
         chip.className = 'pk-chip';
-        const shown = displaySymbol(h.symbol);
+        const shown = formatTwLabel(h.symbol);
         chip.textContent = `${shown} ${h.shares}股 (${money(h.price)})`;
-        chip.title = `點擊下單 ${shown}`;
+        chip.title = isTwSymbol(h.symbol)
+          ? `點擊下單 ${shown} (${displaySymbol(h.symbol)})`
+          : `點擊下單 ${shown}`;
         chip.onclick = () => selectStock(h.symbol, true);
         chips.append(chip);
       }

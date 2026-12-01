@@ -74,6 +74,16 @@ export function getTwInstrument(symbol: string): TwInstrumentInfo | undefined {
   );
 }
 
+/**
+ * 台股個股顯示股票中文名稱（如台積電），ETF 顯示精簡代號（如 0050、00713）；美股維持原代號
+ */
+export function formatTwLabel(symbol: string): string {
+  if (!isTwSymbol(symbol) || symbol === '^TWII') return displaySymbol(symbol);
+  const inst = getTwInstrument(symbol);
+  if (!inst) return displaySymbol(symbol);
+  return inst.kind === 'etf' ? inst.code : inst.name;
+}
+
 const DEFAULT_TW_RIVAL_SYMBOLS = [
   '0050.TW', '00713.TW', '2327.TW', '2603.TW', '3231.TW', '2330.TW', '2412.TW',
   '1216.TW', '2881.TW', '2882.TW', '2886.TW', '2891.TW', '2317.TW', '2454.TW',
