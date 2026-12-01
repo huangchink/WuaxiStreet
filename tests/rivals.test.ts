@@ -67,7 +67,8 @@ test('TradingEngine 可對市值前 3,000 檔與 ETF 下單成交並正確計算
   assert.equal(holdingStats(engine.snapshot(), 'KO')?.unrealizedPnl, 70)
 })
 
-test('三大 PK 對手（巴逆逆 / 清流君 / 巴菲特）持倉、排名與 -10% 散戶暴動觸發機制', () => {
+test('三大 PK 對手（巴逆逆 / 清流君 / 巴菲特）持倉、排名與 -30% 散戶暴動觸發機制', () => {
+  assert.equal(RAID_TRIGGER_RETURN_PCT, -30)
   const initialMarks: Record<string, number> = {
     AAPL: 200, AXP: 250, KO: 60, BAC: 40, CVX: 150, OXY: 50, MCO: 400, CB: 250, KHC: 30, DVA: 140,
     VTI: 300, VOO: 500, VEA: 50, QQQ: 500, BND: 70,
@@ -92,8 +93,13 @@ test('三大 PK 對手（巴逆逆 / 清流君 / 巴菲特）持倉、排名與 
   }
   assert.ok(banini.topSymbols.some(s => BANINI_MEME_SYMBOLS.includes(s)))
 
-  // Ba-Ni-Ni crashes past -10% -> triggers raid breach once
-  const crashedMarks = { ...initialMarks, GME: 24, MSTR: 240, SMCI: 38 }
+  // Dropping only ~-15% does NOT breach -30% threshold
+  const mildDropMarks = { ...initialMarks, GME: 24.5, MSTR: 245, SMCI: 39 }
+  const mildBoard = league.standings(engine.snapshot(), mildDropMarks)
+  assert.equal(league.checkNewRaidBreach(mildBoard), null)
+
+  // Ba-Ni-Ni crashes past -30% -> triggers raid breach once
+  const crashedMarks = { ...initialMarks, GME: 23, MSTR: 230, SMCI: 37 }
   const crashBoard = league.standings(engine.snapshot(), crashedMarks)
   const afterBanini = crashBoard.find(r => r.id === 'banini')!
   assert.ok(afterBanini.returnPercent <= RAID_TRIGGER_RETURN_PCT)
@@ -101,13 +107,13 @@ test('三大 PK 對手（巴逆逆 / 清流君 / 巴菲特）持倉、排名與 
   assert.equal(firstBreach?.id, 'banini')
   assert.equal(league.checkNewRaidBreach(crashBoard), null)
 
-  // Player losing >= 10% also triggers a raid if not already breached
+  // Player losing >= 30% also triggers a raid if not already breached
   const t0 = Date.UTC(2026, 0, 5, 15)
   engine.tick({ symbol: 'AAPL', price: 200, time: t0 }, t0)
   engine.submit({ id: 'p1', symbol: 'AAPL', side: 'buy', quantity: 50 }, t0 + 1)
   engine.tick({ symbol: 'AAPL', price: 200, time: t0 + 2 }, t0 + 2)
-  engine.tick({ symbol: 'AAPL', price: 175, time: t0 + 3 }, t0 + 3) // -12.5%
-  const playerCrashBoard = league.standings(engine.snapshot(), { ...crashedMarks, AAPL: 175 })
+  engine.tick({ symbol: 'AAPL', price: 135, time: t0 + 3 }, t0 + 3) // -32.5%
+  const playerCrashBoard = league.standings(engine.snapshot(), { ...crashedMarks, AAPL: 135 })
   const secondBreach = league.checkNewRaidBreach(playerCrashBoard)
   assert.equal(secondBreach?.id, 'player')
 

@@ -1,9 +1,11 @@
 import type { Snapshot } from './engine.ts'
+import { displaySymbol, getTwInstrument, isTwSymbol } from './tw-universe.ts'
 import { getInstrument } from './universe.ts'
 
+export type MarketMode = 'us' | 'tw'
 export type CompetitorId = 'player' | 'banini' | 'qingliu' | 'buffett'
 
-export const RAID_TRIGGER_RETURN_PCT = -10
+export const RAID_TRIGGER_RETURN_PCT = -30
 
 export const BUFFETT_WEIGHTS: readonly { symbol: string; weight: number }[] = [
   { symbol: 'AAPL', weight: 0.26 },
@@ -28,6 +30,44 @@ export const QINGLIU_WEIGHTS: readonly { symbol: string; weight: number }[] = [
 export const BANINI_MEME_SYMBOLS: readonly string[] = [
   'GME', 'AMC', 'MSTR', 'SMCI', 'CVNA', 'MARA', 'RIOT', 'IONQ', 'SOUN', 'TSLA', 'PLTR',
 ]
+
+// 台股清流君：75% 0050 + 25% 00713
+export const TW_QINGLIU_WEIGHTS: readonly { symbol: string; weight: number }[] = [
+  { symbol: '0050.TW', weight: 0.75 },
+  { symbol: '00713.TW', weight: 0.25 },
+]
+
+// 台股巴菲特隨機價值投資候選藍籌池
+export const TW_VALUE_CANDIDATES: readonly string[] = [
+  '2330.TW', '2412.TW', '1216.TW', '2881.TW', '2882.TW', '2886.TW', '2891.TW', '2884.TW',
+  '2317.TW', '2454.TW', '2308.TW', '1101.TW', '2002.TW', '2912.TW', '3045.TW', '4904.TW',
+]
+
+export const TW_BANINI_MEME_SYMBOLS: readonly string[] = [
+  '2327.TW', '2603.TW', '2609.TW', '3231.TW', '2382.TW', '3035.TW', '3661.TW', '6669.TW', '3443.TW', '2498.TW',
+]
+
+export interface StockWeight {
+  symbol: string
+  weight: number
+}
+
+/** 巴菲特台股隨機價值投資：每次開局隨機挑選 5–7 檔具護城河台股價值股並分配權重（加總為 1） */
+export function pickRandomTwValueWeights(rng: () => number = Math.random): StockWeight[] {
+  const pool = [...TW_VALUE_CANDIDATES]
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1))
+    ;[pool[i], pool[j]] = [pool[j]!, pool[i]!]
+  }
+  const count = 5 + Math.floor(rng() * 3)
+  const picked = pool.slice(0, count)
+  const rawWeights = picked.map(() => 0.4 + rng() * 1.2)
+  const sum = rawWeights.reduce((acc, w) => acc + w, 0)
+  return picked.map((symbol, idx) => ({
+    symbol,
+    weight: Math.round((rawWeights[idx]! / sum) * 1000) / 1000,
+  }))
+}
 
 export interface CompetitorHolding {
   symbol: string
@@ -66,6 +106,10 @@ function round2(n: number): number {
 function resolvePrice(symbol: string, marks: Record<string, number>): number {
   const m = marks[symbol]
   if (Number.isFinite(m) && m > 0) return m
+  if (isTwSymbol(symbol)) {
+    const tw = getTwInstrument(symbol)
+    if (tw && tw.basePrice > 0) return tw.basePrice
+  }
   const info = getInstrument(symbol)
   if (info && info.price > 0) return info.price
   return 100
@@ -73,7 +117,7 @@ function resolvePrice(symbol: string, marks: Record<string, number>): number {
 
 function allocatePortfolio(
   startingCash: number,
-  weights: readonly { symbol: string; weight: number }[],
+  weights: readonly StockWeight[],
   marks: Record<string, number>,
   topUpSymbols: readonly string[],
 ): RivalPortfolio {
@@ -86,7 +130,6 @@ function allocatePortfolio(
     entryPrices[symbol] = px
     const budget = startingCash * weight
     let qty = Math.floor(budget / px)
-    // Ensure at least 1 share for flagship holdings when affordable
     if (qty === 0 && cash >= px) qty = 1
     if (qty > 0 && qty * px <= cash) {
       shares[symbol] = qty
@@ -96,7 +139,6 @@ function allocatePortfolio(
     }
   }
 
-  // Greedily sweep remaining cash into low-unit-price portfolio tickers so capital stays ~99% invested
   const sortedTopUp = [...topUpSymbols].sort((a, b) => resolvePrice(a, marks) - resolvePrice(b, marks))
   let bought = true
   while (bought) {
@@ -115,40 +157,59 @@ function allocatePortfolio(
   return { cash, shares, entryPrices }
 }
 
-/** Tracks live PK standings across Player, Ba-Ni-Ni, Qingliu-Jun, and Warren Buffett. */
+/** Tracks live PK standings across Player, Ba-Ni-Ni, Qingliu-Jun, and Warren Buffett in US or TW market. */
 export class RivalLeague {
+  readonly market: MarketMode
   readonly startingCash: number
+  private buffettWeights: readonly StockWeight[]
+  private qingliuWeights: readonly StockWeight[]
+  private memePool: readonly string[]
   private buffett!: RivalPortfolio
   private qingliu!: RivalPortfolio
-  private baniniActiveSymbols: string[] = ['GME', 'MSTR', 'SMCI']
+  private baniniActiveSymbols: string[]
   private banini!: RivalPortfolio
   private baniniWhipsawLoss = 0
   private baniniChurnCount = 0
   private baniniLastChurnAt = 0
-  private baniniNote = '5x 融資掃進 GME · MSTR · SMCI，這次一定反彈噴出去！'
+  private baniniNote: string
   private baniniForcedCrash = false
   private needsLiveAnchor: boolean
   private readonly breachedIds = new Set<CompetitorId>()
 
-  constructor(startingCash = 10_000, initialMarks?: Record<string, number>) {
+  constructor(
+    startingCash = 10_000,
+    initialMarks?: Record<string, number>,
+    market: MarketMode = 'us',
+  ) {
+    this.market = market
     this.startingCash = startingCash
     this.needsLiveAnchor = !initialMarks
+    if (market === 'tw') {
+      this.buffettWeights = pickRandomTwValueWeights()
+      this.qingliuWeights = TW_QINGLIU_WEIGHTS
+      this.memePool = TW_BANINI_MEME_SYMBOLS
+      this.baniniActiveSymbols = ['2327.TW', '2603.TW', '3231.TW']
+      this.baniniNote = '5x 融資追高 2327 · 2603 · 3231，台股航海王與 AI 飆股這波一定噴出去！'
+    } else {
+      this.buffettWeights = BUFFETT_WEIGHTS
+      this.qingliuWeights = QINGLIU_WEIGHTS
+      this.memePool = BANINI_MEME_SYMBOLS
+      this.baniniActiveSymbols = ['GME', 'MSTR', 'SMCI']
+      this.baniniNote = '5x 融資掃進 GME · MSTR · SMCI，這次一定反彈噴出去！'
+    }
     this.initPortfolios(initialMarks ?? {})
   }
 
   private initPortfolios(marks: Record<string, number>): void {
-    this.buffett = allocatePortfolio(
-      this.startingCash,
-      BUFFETT_WEIGHTS,
-      marks,
-      ['KO', 'BAC', 'KHC', 'OXY', 'DVA', 'AAPL'],
-    )
-    this.qingliu = allocatePortfolio(
-      this.startingCash,
-      QINGLIU_WEIGHTS,
-      marks,
-      ['VEA', 'BND', 'VTI'],
-    )
+    const buffettTopUp = this.market === 'tw'
+      ? this.buffettWeights.map(w => w.symbol)
+      : ['KO', 'BAC', 'KHC', 'OXY', 'DVA', 'AAPL']
+    const qingliuTopUp = this.market === 'tw'
+      ? ['00713.TW', '0050.TW']
+      : ['VEA', 'BND', 'VTI']
+
+    this.buffett = allocatePortfolio(this.startingCash, this.buffettWeights, marks, buffettTopUp)
+    this.qingliu = allocatePortfolio(this.startingCash, this.qingliuWeights, marks, qingliuTopUp)
     this.banini = allocatePortfolio(
       this.startingCash,
       this.baniniActiveSymbols.map(symbol => ({ symbol, weight: 1 / this.baniniActiveSymbols.length })),
@@ -157,16 +218,29 @@ export class RivalLeague {
     )
   }
 
+  /** Returns all ticker symbols held or watched by NPCs so live quote feeds keep their marks updated. */
+  getWatchedSymbols(): string[] {
+    const set = new Set<string>()
+    for (const w of this.buffettWeights) set.add(w.symbol)
+    for (const w of this.qingliuWeights) set.add(w.symbol)
+    for (const sym of this.baniniActiveSymbols) set.add(sym)
+    return [...set]
+  }
+
+  getBuffettWeights(): readonly StockWeight[] {
+    return this.buffettWeights
+  }
+
   /** Re-anchors rival cost basis once the first real upstream quotes land so everyone starts fairly at ~0%. */
   syncInitialMarks(marks: Record<string, number>): void {
     if (!this.needsLiveAnchor) return
-    const keySymbols = ['AAPL', 'VOO', 'GME']
+    const keySymbols = this.market === 'tw' ? ['2330.TW', '0050.TW', '00713.TW'] : ['AAPL', 'VOO', 'GME']
     if (!keySymbols.some(s => Number.isFinite(marks[s]) && marks[s]! > 0)) return
     this.needsLiveAnchor = false
     this.initPortfolios(marks)
   }
 
-  /** Advances Ba-Ni-Ni's meme-stock FOMO churning when US markets are tradable. */
+  /** Advances Ba-Ni-Ni's meme-stock FOMO churning when markets are tradable. */
   step(nowMs: number, marks: Record<string, number>, tradable: boolean): void {
     this.syncInitialMarks(marks)
     if (!tradable) return
@@ -181,10 +255,10 @@ export class RivalLeague {
     this.baniniChurnCount += 1
     const dropIdx = this.baniniChurnCount % this.baniniActiveSymbols.length
     const dropped = this.baniniActiveSymbols[dropIdx]!
-    const nextIdx = (BANINI_MEME_SYMBOLS.indexOf(dropped) + 3 + this.baniniChurnCount) % BANINI_MEME_SYMBOLS.length
-    let added = BANINI_MEME_SYMBOLS[nextIdx]!
+    const nextIdx = (this.memePool.indexOf(dropped) + 3 + this.baniniChurnCount) % this.memePool.length
+    let added = this.memePool[nextIdx]!
     if (this.baniniActiveSymbols.includes(added)) {
-      added = BANINI_MEME_SYMBOLS.find(s => !this.baniniActiveSymbols.includes(s)) ?? added
+      added = this.memePool.find(s => !this.baniniActiveSymbols.includes(s)) ?? added
     }
 
     const oldQty = this.banini.shares[dropped] ?? 0
@@ -199,16 +273,16 @@ export class RivalLeague {
     this.banini.cash = Math.max(0, round2(this.banini.cash + freed - newQty * newPx))
     this.baniniActiveSymbols[dropIdx] = added
 
-    // FOMO chasing top + stop-loss whipsaw drift toward -10% raid threshold
-    const slip = 148 + (this.baniniChurnCount % 3) * 28
+    // FOMO chasing top + stop-loss whipsaw drift toward -30% raid threshold
+    const slip = round2(this.startingCash * (0.015 + (this.baniniChurnCount % 3) * 0.004))
     this.baniniWhipsawLoss = Math.min(this.startingCash - 50, round2(this.baniniWhipsawLoss + slip))
-    this.baniniNote = `剛砍在阿呆谷賣掉 ${dropped}，反手 5x 融資追高 ${added}！這次穩了吧？！`
+    this.baniniNote = `剛砍在阿呆谷賣掉 ${displaySymbol(dropped)}，反手 5x 融資追高 ${displaySymbol(added)}！這次穩了吧？！`
   }
 
   triggerMemeCrash(): void {
     this.baniniForcedCrash = true
-    this.baniniWhipsawLoss = Math.max(this.baniniWhipsawLoss, round2(this.startingCash * 0.118))
-    this.baniniNote = '慘啊！！融資追高妖股全線崩盤，單日績效跌破 -10% 啦——快躲起來！！'
+    this.baniniWhipsawLoss = Math.max(this.baniniWhipsawLoss, round2(this.startingCash * 0.318))
+    this.baniniNote = '慘啊！！融資追高妖股全線崩盤，單日績效跌破 -30% 啦——快躲起來！！'
   }
 
   private evaluateHoldOnly(
@@ -244,7 +318,7 @@ export class RivalLeague {
       this.banini,
       marks,
       5,
-      this.baniniForcedCrash ? Math.max(this.baniniWhipsawLoss, this.startingCash * 0.118) : this.baniniWhipsawLoss,
+      this.baniniForcedCrash ? Math.max(this.baniniWhipsawLoss, this.startingCash * 0.318) : this.baniniWhipsawLoss,
     )
 
     const playerStart = playerAccount?.startingCash ?? this.startingCash
@@ -262,15 +336,55 @@ export class RivalLeague {
     }
     const playerEquity = playerAccount ? round2(playerAccount.cash + playerMarkedHoldings) : playerStart
 
+    const isTw = this.market === 'tw'
+    const buffettPickedLabel = this.buffettWeights.slice(0, 3).map(w => displaySymbol(w.symbol)).join('・')
     const rawRows: Omit<CompetitorStanding, 'rank'>[] = [
-      this.buildRow('player', '你（華西街操盤手）', '主角交易員', '自選 3,000 檔美股＋10 大 ETF', playerStart, playerEquity, playerHoldings,
-        playerHoldings.length ? `目前重倉 ${playerHoldings[0]!.symbol}，目標幹掉股神！` : '手握現金觀望中，準備一舉超車三大傳奇！'),
-      this.buildRow('buffett', '巴菲特 (Warren Buffett)', '奧馬哈波克夏股神', '全倉蘋果・可樂・美國運通等波克夏前十大', this.startingCash, bEval.equity, bEval.holdings,
-        '「來罐冰櫻桃可口可樂吧，我的前十大核心持股從不輕易賣出。」'),
-      this.buildRow('qingliu', '清流君', '指數化投資教主', '100% All-in 大盤 ETF (VTI·VOO·VEA·QQQ)', this.startingCash, qEval.equity, qEval.holdings,
-        '「買進全市場大盤並長期持有！擇時與選股長期來看都是在白忙！」'),
-      this.buildRow('banini', '巴逆逆', '八年級妖股反指標女神', '5x 融資專買迷因妖股追高殺低', this.startingCash, nEval.equity, nEval.holdings,
-        this.baniniNote),
+      this.buildRow(
+        'player',
+        '你（華西街操盤手）',
+        '主角交易員',
+        isTw ? '自選台股上市＋上櫃＋ETF' : '自選 3,000 檔美股＋10 大 ETF',
+        playerStart,
+        playerEquity,
+        playerHoldings,
+        playerHoldings.length
+          ? `目前重倉 ${displaySymbol(playerHoldings[0]!.symbol)}，目標幹掉股神！`
+          : '手握現金觀望中，準備一舉超車三大傳奇！',
+      ),
+      this.buildRow(
+        'buffett',
+        '巴菲特 (Warren Buffett)',
+        isTw ? '台股隨機價值選股大師' : '奧馬哈波克夏股神',
+        isTw ? `AI 隨機價值投資 (${buffettPickedLabel} 等 ${this.buffettWeights.length} 檔)` : '全倉蘋果・可樂・美國運通等波克夏前十大',
+        this.startingCash,
+        bEval.equity,
+        bEval.holdings,
+        isTw
+          ? `「台股也能價值投資！我這局隨機挑選了 ${buffettPickedLabel} 等護城河好公司長期持有。」`
+          : '「來罐冰櫻桃可口可樂吧，我的前十大核心持股從不輕易賣出。」',
+      ),
+      this.buildRow(
+        'qingliu',
+        '清流君',
+        '指數化投資教主',
+        isTw ? '75% 0050 ＋ 25% 00713 紀律持有' : '100% All-in 大盤 ETF (VTI·VOO·VEA·QQQ)',
+        this.startingCash,
+        qEval.equity,
+        qEval.holdings,
+        isTw
+          ? '「台股 75% 0050 配 25% 00713！不要給我整天殺進殺出擇時！」'
+          : '「買進全市場大盤並長期持有！擇時與選股長期來看都是在白忙！」',
+      ),
+      this.buildRow(
+        'banini',
+        '巴逆逆',
+        '八年級妖股反指標女神',
+        isTw ? '5x 融資專追台股飆股殺低' : '5x 融資專買迷因妖股追高殺低',
+        this.startingCash,
+        nEval.equity,
+        nEval.holdings,
+        this.baniniNote,
+      ),
     ]
 
     rawRows.sort((a, b) => b.returnPercent - a.returnPercent || b.equity - a.equity)
@@ -290,7 +404,7 @@ export class RivalLeague {
     const pnl = round2(equity - start)
     const returnPercent = start > 0 ? round2((pnl / start) * 100) : 0
     const summary = holdings.length
-      ? holdings.slice(0, 4).map(h => `${h.symbol} ${h.shares}股`).join(' · ') + (holdings.length > 4 ? ` 等 ${holdings.length} 檔` : '')
+      ? holdings.slice(0, 4).map(h => `${displaySymbol(h.symbol)} ${h.shares}股`).join(' · ') + (holdings.length > 4 ? ` 等 ${holdings.length} 檔` : '')
       : '100% 現金部位'
     return {
       id,
@@ -304,12 +418,12 @@ export class RivalLeague {
       holdingsSummary: summary,
       topSymbols: holdings.map(h => h.symbol),
       quoteLine,
-      inDangerZone: returnPercent <= -7 && returnPercent > RAID_TRIGGER_RETURN_PCT,
+      inDangerZone: returnPercent <= -20 && returnPercent > RAID_TRIGGER_RETURN_PCT,
       breachedRaidLine: returnPercent <= RAID_TRIGGER_RETURN_PCT,
     }
   }
 
-  /** Returns a competitor who newly dropped to <= -10% return, triggering the angry retail raid. */
+  /** Returns a competitor who newly dropped to <= -30% return, triggering the angry retail raid. */
   checkNewRaidBreach(standings: readonly CompetitorStanding[]): CompetitorStanding | null {
     for (const row of standings) {
       if (row.returnPercent <= RAID_TRIGGER_RETURN_PCT && !this.breachedIds.has(row.id)) {

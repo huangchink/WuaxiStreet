@@ -1,4 +1,5 @@
 import { paintMarketBoard, type MarketRows } from './market-board.ts';
+import { displaySymbol, isTwSymbol } from './tw-universe.ts';
 import * as THREE from 'three';
 import type { InteractId, NpcId, NpcState, SceneId } from './comedy.ts';
 import { buildComedyWorlds, paintRaiderBubble } from './world.ts';
@@ -58,8 +59,12 @@ type RoomHooks = {
 };
 
 const symbols = ['AAPL', 'MSFT', 'NVDA'];
+const twMonitorSymbols = ['2330.TW', '0050.TW', '00713.TW'];
 const etClock = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+});
+const tpeClock = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
 });
 
 function canvasOf(width: number, height: number) {
@@ -260,8 +265,12 @@ function plot(g: CanvasRenderingContext2D, prices: number[], x: number, y: numbe
 
 function paintDisplay(canvas: HTMLCanvasElement, slot: number, quotes: Record<string, Quote>, histories: Record<string, number[]>, selected: string) {
   const g = canvas.getContext('2d')!;
+  const isTwMode = isTwSymbol(selected);
+  const pool = isTwMode ? twMonitorSymbols : symbols;
   const color = slot === 0 ? '#80becf' : slot === 2 ? '#9fcab8' : '#88ecc9';
-  const ticker = slot === 1 ? selected : symbols.filter(s => s !== selected)[slot === 0 ? 0 : 1] || selected;
+  const ticker = slot === 1 ? selected : pool.filter(s => s !== selected)[slot === 0 ? 0 : 1] || selected;
+  const shownTicker = displaySymbol(ticker);
+  const tw = isTwSymbol(ticker);
   const q = quotes[ticker];
   const {width: w, height: h} = canvas;
   g.fillStyle = '#0a151c'; g.fillRect(0, 0, w, h);
@@ -271,20 +280,20 @@ function paintDisplay(canvas: HTMLCanvasElement, slot: number, quotes: Record<st
     g.fillStyle = ink; g.font = (bold ? 'bold ' : '') + size + 'px Consolas, monospace'; g.fillText(str, x, y);
   };
   label(q?.referenceOnly ? 'HX  /  REGULAR SESSION CLOSE' : 'HX  /  EQUITIES', 15, 20, 14, '#cde5e9', true);
-  label('US  /  USD', w - 90, 20, 13, color);
+  label(tw ? 'TW  /  TWD' : 'US  /  USD', w - 90, 20, 13, color);
   if (q?.referenceOnly) {
-    label(ticker, 26, 112, 64, '#e7f3f2', true);
-    label('$' + q.price.toFixed(2), 24, 230, 68, color, true);
+    label(shownTicker, 26, 112, 64, '#e7f3f2', true);
+    label((tw ? 'NT$' : '$') + q.price.toFixed(2), 24, 230, 68, color, true);
     if (q.history && q.history.length > 1) plot(g, q.history, 350, 78, w - 380, 150, color);
-    label((q.marketDate || 'DATE UNAVAILABLE') + '   /   US EASTERN', 26, 293, 25, '#c1d3da');
+    label((q.marketDate || 'DATE UNAVAILABLE') + (tw ? '   /   TAIPEI TIME' : '   /   US EASTERN'), 26, 293, 25, '#c1d3da');
     g.fillStyle = '#20343f'; g.fillRect(0, h - 48, w, 1);
-    label(q.source || 'US EQUITIES', 26, h - 21, 14, color);
+    label(q.source || (tw ? 'TW EQUITIES' : 'US EQUITIES'), 26, h - 21, 14, color);
     label('CLOSING PRICE', w - 133, h - 21, 14, '#b9c9cd');
     return;
   }
-  label(ticker, 18, 78, 39, '#e7f3f2', true);
-  label(q ? q.price.toFixed(2) : '—', 18, 116, 33, color);
-  label(q ? etClock.format(q.time) + ' ET' : 'AWAITING TAPE', w - 125, 110, 14, '#94a8b4');
+  label(shownTicker, 18, 78, 39, '#e7f3f2', true);
+  label(q ? (tw ? 'NT$' : '$') + q.price.toFixed(2) : '—', 18, 116, 33, color);
+  label(q ? (tw ? tpeClock.format(q.time) + ' TPE' : etClock.format(q.time) + ' ET') : 'AWAITING TAPE', w - 135, 110, 14, '#94a8b4');
   plot(g, (q && histories[ticker]) || [], 18, 136, w - 36, h - 200, color);
   g.fillStyle = '#20343f'; g.fillRect(0, h - 48, w, 1);
   label(q?.source || 'AWAITING DATA', 18, h - 21, 14, color);
@@ -1251,8 +1260,8 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   let latest: Record<string, Quote> = {};
   const histories: Record<string, number[]> = {};
   return {
-    setMarketBoard(rows: MarketRows) {
-      paintMarketBoard(boardCanvas, rows);
+    setMarketBoard(rows: MarketRows, market: 'us' | 'tw' = 'us') {
+      paintMarketBoard(boardCanvas, rows, market);
       boardMap.needsUpdate = true;
       dirty = true;
     },

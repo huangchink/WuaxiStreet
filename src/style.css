@@ -251,6 +251,25 @@ body.immersive .immersive-hud { display:flex; flex-direction:column; gap:8px; po
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}button{transition:none}.panic-overlay,.fx-pop{animation:none}}
 .watch-foot a {color:var(--orange);text-decoration:underline}
 
+/* 台股市場切換與紅漲綠跌配色 */
+.market-switch { display:inline-flex; border:1px solid var(--line); border-radius:20px; background:#191c20; padding:2px; gap:2px; }
+.mkt-btn { border:0; background:transparent; color:var(--dim); border-radius:16px; padding:6px 11px; font-size:12px; font-weight:650; white-space:nowrap; }
+.mkt-btn:hover { color:var(--text); }
+.mkt-btn.chosen { background:#352920; color:#ffc28f; box-shadow:0 0 0 1px #7d5438 inset; }
+.hud-top-row { display:flex; gap:6px; align-items:stretch; }
+.hud-top-row .hud-session { flex:1; min-width:0; }
+.hud-market { flex:none; border:1px solid #4e565e; background:#232930; color:#ffd3ac; border-radius:6px; padding:5px 8px; font:650 11px var(--sans); white-space:nowrap; }
+.hud-market:hover { background:#343c45; }
+body.tw-market .up { color: var(--red) !important; }
+body.tw-market .down { color: var(--green) !important; }
+.unit-toggle { display:flex; gap:6px; margin-bottom:8px; }
+.unit-toggle button { flex:1; border:1px solid var(--line); background:#1d2126; color:var(--dim); border-radius:5px; padding:5px 8px; font:650 11px var(--sans); }
+.unit-toggle button.chosen { background:#3b2d22; border-color:#9b653d; color:#ffc28f; }
+.limit-badge { display:inline-block; margin-left:6px; padding:2px 6px; border-radius:4px; font:700 10px var(--mono); }
+.limit-badge.up-limit { background:#631c1c; color:#ffb3aa; border:1px solid #d9504a; }
+.limit-badge.down-limit { background:#124531; color:#9af0c8; border:1px solid #2ab57d; }
+@media(max-width:760px) { .page-heading { flex-wrap:wrap; } .heading-actions { flex-wrap:wrap; } }
+
 dialog:has(.market-wall) { width:min(1020px,96vw); max-width:96vw; }
 .market-wall { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
 .market-wall h3 { color:#a9eee1; font-size:14px; margin:0; padding:8px 0; border-bottom:2px solid #36545a; }

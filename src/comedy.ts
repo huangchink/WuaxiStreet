@@ -393,7 +393,7 @@ export function getNpcReaction(id: NpcId, context: NpcContext): NpcState {
       line: pickLine([
         '奇怪！！為什麼我剛 5x 融資歐印買進 GME 跟 MSTR，主力就立刻倒貨砸盤啦？！你們不要偷反著買喔！',
         '今天一定噴出啦！我剛砍在阿呆谷換手追進 SMCI，這波肯定從賠錢變成華西街首富……欸怎麼又跌停？',
-        '誰叫跟單群組說快跌破 -10% 了？那是黎明前的假摔懂不懂！(狂敲下單鍵)',
+        '誰叫跟單群組說快跌破 -30% 了？那是黎明前的假摔懂不懂！(狂敲下單鍵)',
       ], variant),
     }
   }

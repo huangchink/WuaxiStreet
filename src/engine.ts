@@ -72,7 +72,7 @@ function validTime(time: number): boolean {
 }
 
 export function isSymbol(value: unknown): value is SymbolId {
-  return typeof value === 'string' && /^[A-Z][A-Z0-9.-]{0,9}$/.test(value)
+  return typeof value === 'string' && /^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(value)
 }
 
 /** One account and one event stream per shift. Event prices are USD per share. */

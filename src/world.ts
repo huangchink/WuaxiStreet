@@ -1316,14 +1316,14 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     yOffset: 1.4,
   });
 
-  // Pre-allocated Pool of 6 Angry Retail Raiders (spawned on -10% breach inside 'floor')
+  // Pre-allocated Pool of 6 Angry Retail Raiders (spawned on -30% breach inside 'floor')
   const raiderSpecs = [
-    { name: '被套牢的槓桿哥', cry: '賠破 -10% 還不吐錢？！還我歐印的血汗錢！！', shirt: 0xa62c2b, speed: 1.82 },
+    { name: '被套牢的槓桿哥', cry: '賠破 -30% 還不吐錢？！還我歐印的血汗錢！！', shirt: 0xa62c2b, speed: 1.82 },
     { name: '開八倍當沖哥', cry: '誰在跟我對做？！把我的保證金交出來！！', shirt: 0x2d7f5e, speed: 1.94 },
     { name: '迷因股韭菜弟', cry: '跟單群組老師呢？！今天誰都別想準時下班！！', shirt: 0xc2492d, speed: 2.02 },
-    { name: '信義融資阿姨', cry: '我的買菜錢跌掉一成啦！今天我要拆了這台主機！！', shirt: 0x9b3668, speed: 1.76 },
+    { name: '信義融資阿姨', cry: '我的買菜錢跌掉三成啦！今天我要拆了這台主機！！', shirt: 0x9b3668, speed: 1.76 },
     { name: '崩潰選擇權伯', cry: '買方全部歸零啦！！讓我進去把交易員拖出來！', shirt: 0x8d4822, speed: 1.88 },
-    { name: '借信貸炒股哥', cry: '信貸都還沒還完就跌 -10%！我要找巴逆逆算帳！！', shirt: 0xb63232, speed: 1.98 },
+    { name: '借信貸炒股哥', cry: '信貸都還沒還完就跌 -30%！我要找巴逆逆算帳！！', shirt: 0xb63232, speed: 1.98 },
   ];
   const headbandMat = kit.material(0xdc2824, 0.7);
   const clubMat = kit.material(0xc9312b, 0.55);

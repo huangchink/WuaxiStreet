@@ -1,5 +1,7 @@
 import { SYMBOLS } from '../src/engine.ts';
-import { classifyUsSession } from '../src/sessions.ts';
+import { classifyTwSession, classifyUsSession } from '../src/sessions.ts';
+
+const TW_CORE_SYMBOLS = ['2330.TW', '0050.TW', '00713.TW'];
 
 const etPartsFormatter = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York',
@@ -11,12 +13,26 @@ const etPartsFormatter = new Intl.DateTimeFormat('en-US', {
   hourCycle: 'h23',
 });
 
-function toEtInfo(timeMs) {
-  const parts = Object.fromEntries(etPartsFormatter.formatToParts(timeMs).map(p => [p.type, p.value]));
+const tpePartsFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Taipei',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+function toZoneInfo(formatter, timeMs) {
+  const parts = Object.fromEntries(formatter.formatToParts(timeMs).map(p => [p.type, p.value]));
   return {
     date: `${parts.year}-${parts.month}-${parts.day}`,
     minutes: Number(parts.hour) * 60 + Number(parts.minute),
   };
+}
+
+function isTwQuoteSymbol(symbol) {
+  return symbol.endsWith('.TW') || symbol.endsWith('.TWO') || symbol === '^TWII';
 }
 
 function round2(value) {
@@ -27,6 +43,13 @@ function parseSymbolChart(symbol, payload, sessionInfo) {
   const result = payload?.chart?.result?.[0];
   const meta = result?.meta;
   if (!meta) throw new Error(`Missing chart metadata for ${symbol}`);
+
+  const isTw = isTwQuoteSymbol(symbol);
+  const formatter = isTw ? tpePartsFormatter : etPartsFormatter;
+  const regStart = isTw ? 540 : 570;
+  const regEnd = isTw ? 810 : 960;
+  const targetDate = isTw ? (sessionInfo.tpeDate ?? sessionInfo.etDate) : sessionInfo.etDate;
+  const toInfo = timeMs => toZoneInfo(formatter, timeMs);
 
   const timestamps = Array.isArray(result.timestamp) ? result.timestamp : [];
   const closes = Array.isArray(result.indicators?.quote?.[0]?.close) ? result.indicators.quote[0].close : [];
@@ -39,9 +62,9 @@ function parseSymbolChart(symbol, payload, sessionInfo) {
     if (!Number.isFinite(ts) || !Number.isFinite(price) || price <= 0) continue;
     const timeMs = Math.round(ts * 1000);
     points.push({ time: timeMs, price });
-    const et = toEtInfo(timeMs);
-    if (et.minutes >= 570 && et.minutes <= 960) {
-      regularClosesByDate[et.date] = round2(price);
+    const bar = toInfo(timeMs);
+    if (bar.minutes >= regStart && bar.minutes <= regEnd) {
+      regularClosesByDate[bar.date] = round2(price);
     }
   }
 
@@ -54,12 +77,12 @@ function parseSymbolChart(symbol, payload, sessionInfo) {
   }
   const regularClose = round2(regPriceRaw);
   if (regTimeMs > 0) {
-    regularClosesByDate[toEtInfo(regTimeMs).date] = regularClose;
+    regularClosesByDate[toInfo(regTimeMs).date] = regularClose;
   }
 
   const isIntradaySession = sessionInfo.session === 'pre' || sessionInfo.session === 'regular';
   const completedDates = Object.keys(regularClosesByDate)
-    .filter(d => (isIntradaySession ? d < sessionInfo.etDate : true))
+    .filter(d => (isIntradaySession ? d < targetDate : true))
     .sort();
   const prevTradingClose = (Number.isFinite(meta.previousClose) && meta.previousClose > 0)
     ? round2(meta.previousClose)
@@ -100,13 +123,13 @@ function parseSymbolChart(symbol, payload, sessionInfo) {
   let seriesSource = points;
   if (sessionInfo.session === 'regular') {
     const todayRegular = points.filter(p => {
-      const et = toEtInfo(p.time);
-      return et.date === sessionInfo.etDate && et.minutes >= 570;
+      const bar = toInfo(p.time);
+      return bar.date === targetDate && bar.minutes >= regStart;
     });
     if (todayRegular.length >= 2) {
       seriesSource = todayRegular;
     } else {
-      const todayAny = points.filter(p => toEtInfo(p.time).date === sessionInfo.etDate);
+      const todayAny = points.filter(p => toInfo(p.time).date === targetDate);
       if (todayAny.length > 0) seriesSource = todayAny;
     }
   }
@@ -132,10 +155,10 @@ function parseSymbolChart(symbol, payload, sessionInfo) {
   };
 }
 
-/** Fetches live US equity quotes across pre/regular/post/overnight/closed sessions with short caching. */
+/** Fetches live US & TW equity quotes across sessions with short caching. */
 export function quoteReader({ request = fetch, clock = Date.now, ttlMs = 3500 } = {}) {
   const symbolCache = new Map();
-  let lastPayload = null;
+  const lastPayloadByMarket = { us: null, tw: null };
   const pendingByKey = new Map();
 
   async function fetchSymbolChart(symbol, sessionInfo) {
@@ -150,11 +173,11 @@ export function quoteReader({ request = fetch, clock = Date.now, ttlMs = 3500 } 
     return parseSymbolChart(symbol, payload, sessionInfo);
   }
 
-  async function refresh(requested) {
+  async function refresh(requested, market, baseSymbols) {
     const now = clock();
-    const sessionInfo = classifyUsSession(now);
+    const sessionInfo = market === 'tw' ? classifyTwSession(now) : classifyUsSession(now);
     const staleSymbols = requested.filter(symbol => {
-      const entry = symbolCache.get(symbol);
+      const entry = symbolCache.get(`${market}:${symbol}`);
       return !entry || now < entry.fetchedAt || now >= entry.expiresAt || entry.session !== sessionInfo.session;
     });
 
@@ -167,15 +190,16 @@ export function quoteReader({ request = fetch, clock = Date.now, ttlMs = 3500 } 
       for (let j = 0; j < chunk.length; j++) {
         const symbol = chunk[j];
         const outcome = settled[j];
+        const cacheKey = `${market}:${symbol}`;
         if (outcome.status === 'fulfilled') {
           const [, parsed] = outcome.value;
-          symbolCache.set(symbol, {
+          symbolCache.set(cacheKey, {
             parsed,
             fetchedAt: now,
             expiresAt: doneAt + ttlMs,
             session: sessionInfo.session,
           });
-        } else if (SYMBOLS.includes(symbol) && !symbolCache.has(symbol)) {
+        } else if (baseSymbols.includes(symbol) && !symbolCache.has(cacheKey)) {
           throw outcome.reason;
         }
       }
@@ -184,65 +208,74 @@ export function quoteReader({ request = fetch, clock = Date.now, ttlMs = 3500 } 
     const quotes = {};
     const dateMaps = {};
     for (const symbol of requested) {
-      const entry = symbolCache.get(symbol);
+      const entry = symbolCache.get(`${market}:${symbol}`);
       if (!entry) continue;
       quotes[symbol] = entry.parsed.quote;
       dateMaps[symbol] = entry.parsed.regularClosesByDate;
     }
 
     const isIntraday = sessionInfo.session === 'pre' || sessionInfo.session === 'regular';
-    const baseDates = dateMaps[SYMBOLS[0]] ?? {};
+    const targetDate = market === 'tw' ? sessionInfo.tpeDate : sessionInfo.etDate;
+    const baseDates = dateMaps[baseSymbols[0]] ?? {};
     const allCommon = Object.keys(baseDates)
-      .filter(date => SYMBOLS.every(sym => Number.isFinite(dateMaps[sym]?.[date])))
+      .filter(date => baseSymbols.every(sym => Number.isFinite(dateMaps[sym]?.[date])))
       .sort();
-    const completedCommon = isIntraday ? allCommon.filter(date => date < sessionInfo.etDate) : allCommon;
+    const completedCommon = isIntraday ? allCommon.filter(date => date < targetDate) : allCommon;
     const commonDates = (completedCommon.length > 0 ? completedCommon : allCommon).slice(-5);
 
     const closes = commonDates.map(date => ({
       date,
-      prices: Object.fromEntries(SYMBOLS.map(sym => [sym, dateMaps[sym][date]])),
+      prices: Object.fromEntries(baseSymbols.map(sym => [sym, dateMaps[sym][date]])),
     }));
 
-    lastPayload = {
+    lastPayloadByMarket[market] = {
       available: true,
-      source: 'Yahoo Finance · 美股即時報價',
+      market,
+      source: market === 'tw' ? 'Yahoo Finance · 台股即時報價' : 'Yahoo Finance · 美股即時報價',
       fetchedAt: now,
       stale: false,
       session: sessionInfo,
       quotes,
       closes,
     };
-    return lastPayload;
+    return lastPayloadByMarket[market];
   }
 
-  return async (extraSymbols) => {
+  return async (extraSymbols, marketArg = 'us') => {
+    const market = marketArg === 'tw' ? 'tw' : 'us';
+    const baseSymbols = market === 'tw' ? TW_CORE_SYMBOLS : SYMBOLS;
     const extras = Array.isArray(extraSymbols)
       ? extraSymbols
           .map(s => (typeof s === 'string' ? s.trim().toUpperCase() : ''))
-          .filter(s => /^[A-Z][A-Z0-9.-]{0,9}$/.test(s) || ['^GSPC', '^IXIC', '^SOX'].includes(s))
+          .filter(s => /^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(s) || ['^GSPC', '^IXIC', '^SOX', '^TWII'].includes(s))
       : [];
-    const requested = [...new Set([...SYMBOLS, ...extras])].slice(0, 48);
+    const requested = [...new Set([...baseSymbols, ...extras])].slice(0, 48);
     const now = clock();
-    const sessionInfo = classifyUsSession(now);
+    const sessionInfo = market === 'tw' ? classifyTwSession(now) : classifyUsSession(now);
     const allFresh = requested.every(symbol => {
-      const entry = symbolCache.get(symbol);
+      const entry = symbolCache.get(`${market}:${symbol}`);
       return entry && now >= entry.fetchedAt && now < entry.expiresAt && entry.session === sessionInfo.session;
     });
 
-    if (allFresh && lastPayload && requested.every(s => lastPayload.quotes[s] || !symbolCache.has(s))) {
+    const cachedPayload = lastPayloadByMarket[market];
+    if (allFresh && cachedPayload && requested.every(s => cachedPayload.quotes[s] || !symbolCache.has(`${market}:${s}`))) {
       const quotes = {};
       for (const symbol of requested) {
-        const entry = symbolCache.get(symbol);
+        const entry = symbolCache.get(`${market}:${symbol}`);
         if (entry) quotes[symbol] = entry.parsed.quote;
       }
-      return { ...lastPayload, session: sessionInfo, quotes };
+      return { ...cachedPayload, session: sessionInfo, quotes };
     }
 
-    const key = requested.join(',');
+    const key = `${market}:${requested.join(',')}`;
     let promise = pendingByKey.get(key);
     if (!promise) {
-      promise = refresh(requested)
-        .catch(() => (lastPayload ? { ...lastPayload, session: classifyUsSession(clock()), stale: true } : null))
+      promise = refresh(requested, market, baseSymbols)
+        .catch(() => {
+          const fallback = lastPayloadByMarket[market];
+          const fallbackSession = market === 'tw' ? classifyTwSession(clock()) : classifyUsSession(clock());
+          return fallback ? { ...fallback, session: fallbackSession, stale: true } : null;
+        })
         .finally(() => { pendingByKey.delete(key); });
       pendingByKey.set(key, promise);
     }

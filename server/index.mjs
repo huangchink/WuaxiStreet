@@ -33,8 +33,12 @@ export function createService({ market, readCloses, readQuotes = quoteReader(), 
     }
     if (pathname === '/api/quotes') {
       const rawSyms = urlObj.searchParams.get('symbols');
+      const rawMarket = urlObj.searchParams.get('market');
+      const marketParam = rawMarket === 'tw' ? 'tw' : 'us';
       const extra = rawSyms ? rawSyms.split(',').map(s => s.trim().toUpperCase()).filter(Boolean) : undefined;
-      const result = extra?.length ? await readQuotes?.(extra) : await readQuotes?.();
+      const result = (extra?.length || marketParam !== 'us')
+        ? await readQuotes?.(extra, marketParam)
+        : await readQuotes?.();
       response.writeHead(result ? 200 : 503, {'Content-Type':'application/json; charset=utf-8'});
       response.end(JSON.stringify(result ?? {available:false})); return;
     }

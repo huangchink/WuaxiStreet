@@ -182,3 +182,130 @@ export function classifyUsSession(nowMs = Date.now()): SessionInfo {
 
   return { session: 'closed', tradable: false, isHoliday: true, label: '休市放假', detail: '美股休市放假 · 開放離開大樓逛台北', etDate }
 }
+
+const tpeFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Taipei',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+  hourCycle: 'h23',
+})
+
+// 台股主要國定及農曆休市日（2025–2027 農曆春節、端午、中秋與固定假日補假）
+const TW_EXTRA_HOLIDAYS = new Set([
+  // 2025
+  '2025-01-23', '2025-01-24', '2025-01-27', '2025-01-28', '2025-01-29', '2025-01-30', '2025-01-31',
+  '2025-04-03', '2025-05-30', '2025-10-06', '2025-10-24', '2025-12-25',
+  // 2026
+  '2026-02-12', '2026-02-13', '2026-02-16', '2026-02-17', '2026-02-18', '2026-02-19', '2026-02-20',
+  '2026-02-27', '2026-04-03', '2026-04-06', '2026-06-19', '2026-09-25', '2026-09-28', '2026-10-09',
+  // 2027
+  '2027-02-04', '2027-02-05', '2027-02-08', '2027-02-09', '2027-02-10', '2027-02-11', '2027-02-12',
+  '2027-03-01', '2027-06-09', '2027-09-15', '2027-10-11',
+])
+
+const TW_FIXED_HOLIDAYS = new Set(['01-01', '02-28', '04-04', '04-05', '05-01', '10-10'])
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+export function isTwMarketHoliday(year: number, month: number, day: number): boolean {
+  const dow = utcWeekday(year, month, day)
+  if (dow === 0 || dow === 6) return true
+  const mmdd = `${pad2(month)}-${pad2(day)}`
+  if (TW_FIXED_HOLIDAYS.has(mmdd)) return true
+  return TW_EXTRA_HOLIDAYS.has(`${year}-${mmdd}`)
+}
+
+function tpeCalendarParts(nowMs: number): {
+  year: number
+  month: number
+  day: number
+  minutes: number
+  tpeDate: string
+} {
+  const parts = Object.fromEntries(tpeFormatter.formatToParts(nowMs).map(p => [p.type, p.value]))
+  const year = Number(parts.year)
+  const month = Number(parts.month)
+  const day = Number(parts.day)
+  const minutes = Number(parts.hour) * 60 + Number(parts.minute)
+  return {
+    year,
+    month,
+    day,
+    minutes,
+    tpeDate: `${parts.year}-${parts.month}-${parts.day}`,
+  }
+}
+
+export interface TwSessionInfo extends SessionInfo {
+  tpeDate: string
+}
+
+export function classifyTwSession(nowMs = Date.now()): TwSessionInfo {
+  const { year, month, day, minutes, tpeDate } = tpeCalendarParts(nowMs)
+  const dow = utcWeekday(year, month, day)
+  const tradingToday = dow >= 1 && dow <= 5 && !isTwMarketHoliday(year, month, day)
+
+  if (!tradingToday) {
+    return {
+      session: 'closed',
+      tradable: false,
+      isHoliday: true,
+      label: '台股休市',
+      detail: '台股假日或週末休市 · 開放離開大樓逛台北',
+      etDate: tpeDate,
+      tpeDate,
+    }
+  }
+
+  if (minutes >= 510 && minutes < 540) {
+    return {
+      session: 'pre',
+      tradable: true,
+      isHoliday: false,
+      label: '台股盤前',
+      detail: '08:30–09:00 盤前試撮時段',
+      etDate: tpeDate,
+      tpeDate,
+    }
+  }
+
+  if (minutes >= 540 && minutes < 810) {
+    return {
+      session: 'regular',
+      tradable: true,
+      isHoliday: false,
+      label: '台股盤中',
+      detail: '09:00–13:30 集中與櫃買交易時段',
+      etDate: tpeDate,
+      tpeDate,
+    }
+  }
+
+  if (minutes >= 810 && minutes < 870) {
+    return {
+      session: 'post',
+      tradable: true,
+      isHoliday: false,
+      label: '台股盤後',
+      detail: '13:30–14:30 盤後定價與零股時段',
+      etDate: tpeDate,
+      tpeDate,
+    }
+  }
+
+  return {
+    session: 'closed',
+    tradable: false,
+    isHoliday: false,
+    label: '台股收盤',
+    detail: '已收盤 · 可切換練習模式操盤',
+    etDate: tpeDate,
+    tpeDate,
+  }
+}
