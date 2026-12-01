@@ -28,9 +28,14 @@ export const ALL_INSTRUMENTS: readonly InstrumentInfo[] = UNIVERSE_TUPLES.map(
 export const TOP_10_ETFS: readonly InstrumentInfo[] = ALL_INSTRUMENTS.filter(item => item.kind === 'etf')
 export const TOP_3000_STOCKS: readonly InstrumentInfo[] = ALL_INSTRUMENTS.filter(item => item.kind === 'stock')
 
-export const INSTRUMENT_MAP: ReadonlyMap<string, InstrumentInfo> = new Map(
-  ALL_INSTRUMENTS.map(item => [item.symbol, item]),
-)
+export const INSTRUMENT_MAP: ReadonlyMap<string, InstrumentInfo> = new Map([
+  ...ALL_INSTRUMENTS.map(item => [item.symbol, item] as const),
+  ['VT', { symbol: 'VT', name: 'Vanguard Total World Stock ETF', price: 126.4, changePct: 0.48, capBillions: 56, kind: 'etf', rank: 11 }],
+  ['COIN', { symbol: 'COIN', name: 'Coinbase Global Inc.', price: 268.5, changePct: 2.15, capBillions: 67, kind: 'stock', rank: 3001 }],
+  ['HOOD', { symbol: 'HOOD', name: 'Robinhood Markets Inc.', price: 46.8, changePct: 1.92, capBillions: 41, kind: 'stock', rank: 3002 }],
+  ['RDDT', { symbol: 'RDDT', name: 'Reddit Inc.', price: 162.3, changePct: 2.4, capBillions: 29, kind: 'stock', rank: 3003 }],
+  ['RKLB', { symbol: 'RKLB', name: 'Rocket Lab USA Inc.', price: 24.6, changePct: 3.1, capBillions: 12, kind: 'stock', rank: 3004 }],
+])
 
 export const POPULAR_SYMBOLS: readonly string[] = [
   'AAPL', 'MSFT', 'NVDA', 'VOO', 'SPY', 'QQQ', 'VTI',

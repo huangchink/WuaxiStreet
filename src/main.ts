@@ -279,14 +279,21 @@ const subscribedSymbols = new Set<SymbolId>([
   ...POPULAR_SYMBOLS,
   ...US_MONITOR_SYMBOLS,
   ...TOP_10_ETFS.map(e => e.symbol),
+  'VT',
   'AXP', 'KO', 'BAC', 'CVX', 'OXY', 'MCO', 'CB', 'KHC', 'DVA',
-  'GME', 'AMC', 'MSTR', 'SMCI', 'CVNA', 'MARA', 'PLTR', 'TSLA',
+  'GME', 'AMC', 'MSTR', 'SMCI', 'CVNA', 'MARA', 'RIOT', 'IONQ', 'SOUN', 'PLTR', 'TSLA', 'RKLB', 'HOOD', 'COIN',
   ...TW_POPULAR_SYMBOLS,
   ...TW_MONITOR_SYMBOLS,
   '0056.TW', '00878.TW', '00919.TW',
+  ...rivalLeagues.us.getWatchedSymbols(),
   ...rivalLeagues.tw.getWatchedSymbols(),
 ]);
 const liveMarks: Record<SymbolId, number> = {
+  VT: 126.4,
+  COIN: 268.5,
+  HOOD: 46.8,
+  RDDT: 162.3,
+  RKLB: 24.6,
   ...Object.fromEntries(ALL_INSTRUMENTS.map(item => [item.symbol, item.price])),
   ...Object.fromEntries(TW_ALL_INSTRUMENTS.map(item => [item.symbol, item.basePrice])),
 };
@@ -1215,7 +1222,16 @@ function render() {
   renderWatchRows();
   const quotes: Record<string, NonNullable<ReturnType<typeof displayedQuote>>> = {};
   let last = 0;
-  for (const symbol of new Set<string>([...activeCoreSymbols(), ...activeMonitorSymbols(), stock, ...visibleWatchSymbols, ...heldSymbols(account)])) {
+  const qingliuMonitorSym = activeMarket === 'tw' ? '0050.TW' : 'VT';
+  for (const symbol of new Set<string>([
+    ...activeCoreSymbols(),
+    ...activeMonitorSymbols(),
+    ...league.getWatchedSymbols(),
+    qingliuMonitorSym,
+    stock,
+    ...visibleWatchSymbols,
+    ...heldSymbols(account),
+  ])) {
     const quote = displayedQuote(account, symbol);
     if (quote) {
       quotes[symbol] = quote;
@@ -1249,6 +1265,37 @@ function render() {
     boardNeedsPaint = false;
   }
   room?.setQuotes(quotes, stock);
+  if (room) {
+    const buffettStanding = standings.find(r => r.id === 'buffett');
+    const baniniStanding = standings.find(r => r.id === 'banini');
+    const buffettWeightSyms = league.getBuffettWeights().map(w => w.symbol);
+    const buffettMap = new Map((buffettStanding?.holdings ?? []).map(h => [h.symbol, h.shares]));
+    const buffettHoldings = buffettWeightSyms.slice(0, 10).map(sym => ({
+      symbol: sym,
+      shares: buffettMap.get(sym) ?? 0,
+    }));
+
+    const baniniActiveSyms = league.getBaniniActiveSymbols();
+    const baniniMap = new Map((baniniStanding?.holdings ?? []).map(h => [h.symbol, h.shares]));
+    const baniniHoldings = baniniActiveSyms.slice(0, 10).map(sym => ({
+      symbol: sym,
+      shares: baniniMap.get(sym) ?? 0,
+    }));
+
+    const baniniTop3 = baniniHoldings.slice(0, 3).map(h => formatTwLabel(h.symbol)).join(' · ');
+    const buffettTop4 = buffettHoldings.slice(0, 4).map(h => formatTwLabel(h.symbol)).join(' · ');
+
+    room.setRivalMonitors(quotes, {
+      market: activeMarket,
+      buffettHoldings,
+      baniniHoldings,
+      qingliuSymbol: qingliuMonitorSym,
+      baniniSignSub: `當下 5x 重倉 ${baniniTop3} 等 10 檔即時連動`,
+      buffettSignSub: activeMarket === 'tw'
+        ? `台股價值十強：${buffettTop4} 等 10 檔`
+        : '波克夏前十大：AAPL · AXP · KO · BAC · CVX 等 10 檔',
+    });
+  }
   const reference = showingCloses();
   const sess = activeSession();
   const closes = activeCloses();

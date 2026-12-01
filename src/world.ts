@@ -98,6 +98,11 @@ export interface PitTraderRig {
   baseY: number;
 }
 
+export interface ScreenSurface {
+  canvas: HTMLCanvasElement;
+  map: THREE.CanvasTexture;
+}
+
 export interface DynamicWorldHandles {
   groups: Record<SceneId, THREE.Group>;
   spots: InteractSpot[];
@@ -114,6 +119,15 @@ export interface DynamicWorldHandles {
   qingliu: NpcRig;
   buffett: NpcRig;
   erDoctor: NpcRig;
+  baniniDisplays: ScreenSurface[];
+  qingliuDisplay: ScreenSurface;
+  buffettDisplays: ScreenSurface[];
+  qingliuSignCanvas: HTMLCanvasElement;
+  qingliuSignMap: THREE.CanvasTexture;
+  buffettSignCanvas: HTMLCanvasElement;
+  buffettSignMap: THREE.CanvasTexture;
+  baniniSignCanvas: HTMLCanvasElement;
+  baniniSignMap: THREE.CanvasTexture;
   raiders: RaiderRig[];
   pitTraders: PitTraderRig[];
   skyRingSpinner: THREE.Group;
@@ -139,6 +153,7 @@ export interface DynamicWorldHandles {
   updateMarquee: (text: string, alarm: boolean) => void;
   updateSkyRing: (rows: MarketRows, market: 'us' | 'tw', alarm: boolean) => void;
   updatePitTraders: (raidActive: boolean) => void;
+  updateRivalDeskSigns: (market: 'us' | 'tw', baniniSub: string, buffettSub: string) => void;
   updateRooftopSign: (unlocked: boolean) => void;
   updateElevatorSign: (holidayOpen: boolean) => void;
   updateNewsBroadcast: (slot: number) => boolean;
@@ -1481,22 +1496,67 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     radius: 2.6,
   });
 
-  // Rival Workstation 1: 巴逆逆 (x = -5.6, z = 2.55) — Meme Stocks
-  kit.box(-5.6, 0.77, 2.55, 2.1, 0.07, 1.0, walnut, 0, 0, 0, floor);
-  kit.box(-6.45, 0.37, 2.55, 0.08, 0.72, 0.85, iron, 0, 0, 0, floor);
-  kit.box(-4.75, 0.37, 2.55, 0.08, 0.72, 0.85, iron, 0, 0, 0, floor);
-  for (const mx of [-6.0, -5.2]) {
-    kit.box(mx, 1.15, 2.24, 0.7, 0.44, 0.05, shell, 0, 0, 0, floor);
-    kit.mesh(new THREE.PlaneGeometry(0.64, 0.38), crimsonScreen, mx, 1.15, 2.27, floor);
+  // Helper to build a 5x2 curved 10-monitor battle station (just like the player's pro rig!)
+  function buildTenMonitorRig(deskX: number, baseZ: number, ledColor: THREE.Material): ScreenSurface[] {
+    const surfaces: ScreenSurface[] = [];
+    const colOffsets = [
+      { dx: -1.04, dz: 0.14, yaw: 0.27 },
+      { dx: -0.52, dz: 0.04, yaw: 0.13 },
+      { dx: 0.0, dz: 0.0, yaw: 0.0 },
+      { dx: 0.52, dz: 0.04, yaw: -0.13 },
+      { dx: 1.04, dz: 0.14, yaw: -0.27 },
+    ];
+    const rowHeights = [
+      { y: 1.00, pitch: -0.03 },
+      { y: 1.325, pitch: 0.06 },
+    ];
+    const monW = 0.485;
+    const monH = 0.285;
+
+    for (const col of colOffsets) {
+      const cx = deskX + col.dx;
+      const cz = baseZ + col.dz;
+      kit.box(cx, 1.12, cz - 0.038, 0.042, 0.68, 0.042, iron, col.yaw, 0, 0, floor);
+      kit.box(cx, 0.815, cz + 0.01, 0.22, 0.02, 0.16, iron, col.yaw, 0, 0, floor);
+    }
+
+    for (const row of rowHeights) {
+      for (const col of colOffsets) {
+        const mount = new THREE.Group();
+        mount.position.set(deskX + col.dx, row.y, baseZ + col.dz);
+        mount.rotation.set(row.pitch, col.yaw, 0, 'YXZ');
+        floor.add(mount);
+
+        kit.box(0, 0, -0.024, 0.09, 0.065, 0.035, iron, 0, 0, 0, mount);
+        kit.box(0, -0.002, 0, monW + 0.024, monH + 0.028, 0.036, shell, 0, 0, 0, mount);
+        kit.box(0, 0, 0.019, monW + 0.006, monH + 0.006, 0.005, black, 0, 0, 0, mount);
+
+        const canvas = kit.canvasOf(512, 288);
+        const map = kit.texture(canvas);
+        const screenMat = kit.keep(new THREE.MeshBasicMaterial({ map }));
+        kit.mesh(new THREE.PlaneGeometry(monW, monH), screenMat, 0, 0, 0.023, mount);
+        kit.box(monW * 0.42, -monH * 0.5 - 0.008, 0.02, 0.016, 0.004, 0.004, ledColor, 0, 0, 0, mount);
+        surfaces.push({ canvas, map });
+      }
+    }
+    return surfaces;
   }
-  const baniniSign = kit.canvasOf(512, 128);
-  paintSignCanvas(baniniSign, '⚡ 妖股反指標：巴逆逆', '5x 融資專買 GME · MSTR · SMCI', '#ff87a6', '#211119');
+
+  // Rival Workstation 1: 巴逆逆 (x = -5.6, z = 2.55) — 10-Monitor FOMO Meme Rig!
+  kit.box(-5.6, 0.77, 2.55, 2.66, 0.07, 1.08, walnut, 0, 0, 0, floor);
+  kit.box(-6.75, 0.37, 2.55, 0.08, 0.72, 0.90, iron, 0, 0, 0, floor);
+  kit.box(-4.45, 0.37, 2.55, 0.08, 0.72, 0.90, iron, 0, 0, 0, floor);
+  kit.box(-5.6, 0.815, 2.86, 0.48, 0.024, 0.16, black, 0, 0, 0, floor);
+  const baniniDisplays = buildTenMonitorRig(-5.6, 2.22, kit.unlit(0xff6b95));
+  const baniniSignCanvas = kit.canvasOf(512, 128);
+  const baniniSignMap = kit.texture(baniniSignCanvas);
+  paintSignCanvas(baniniSignCanvas, '⚡ 妖股反指標：巴逆逆（10 螢幕全開）', '5x 融資即時換股 · 當下買什麼播什麼', '#ff87a6', '#211119');
   kit.mesh(
-    new THREE.PlaneGeometry(1.18, 0.29),
-    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(baniniSign), side: THREE.DoubleSide })),
+    new THREE.PlaneGeometry(1.36, 0.31),
+    kit.keep(new THREE.MeshBasicMaterial({ map: baniniSignMap, side: THREE.DoubleSide })),
     -5.6,
-    1.56,
-    2.25,
+    1.69,
+    2.22,
     floor,
   );
   const banini = createNpcRig(kit, floor, 'banini', {
@@ -1505,7 +1565,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     skin: 0xf0c9b0,
     hair: 0x3b2622,
   });
-  banini.root.position.set(-5.6, 0, 3.35);
+  banini.root.position.set(-5.6, 0, 3.38);
   banini.root.rotation.y = Math.PI;
   spots.push({
     id: 'npc-banini',
@@ -1513,28 +1573,43 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     scene: 'floor',
     x: -5.6,
     y: 1.4,
-    z: 3.35,
+    z: 3.38,
     radius: 2.6,
     anchor: banini.root,
     yOffset: 1.4,
   });
 
-  // Rival Workstation 2: 清流君 (x = -5.6, z = 6.05) — Pure Broad Market ETFs
-  const emeraldScreen = kit.unlit(0x5ec99a);
+  // Rival Workstation 2: 清流君 (x = -5.6, z = 6.05) — Zen 1-Monitor Rig (VT or 0050 ONLY!)
   kit.box(-5.6, 0.77, 6.05, 2.1, 0.07, 1.0, walnut, 0, 0, 0, floor);
   kit.box(-6.45, 0.37, 6.05, 0.08, 0.72, 0.85, iron, 0, 0, 0, floor);
   kit.box(-4.75, 0.37, 6.05, 0.08, 0.72, 0.85, iron, 0, 0, 0, floor);
-  for (const mx of [-6.0, -5.2]) {
-    kit.box(mx, 1.15, 5.74, 0.7, 0.44, 0.05, shell, 0, 0, 0, floor);
-    kit.mesh(new THREE.PlaneGeometry(0.64, 0.38), emeraldScreen, mx, 1.15, 5.77, floor);
-  }
-  const qingliuSign = kit.canvasOf(512, 128);
-  paintSignCanvas(qingliuSign, '📊 指數化投資：清流君', 'All-in 大盤 VTI · VOO · VEA · QQQ', '#73d6aa', '#10211c');
+  kit.box(-5.6, 0.815, 6.32, 0.46, 0.024, 0.16, black, 0, 0, 0, floor);
+  // Single clean centerpiece monitor for Qingliu!
+  kit.box(-5.6, 0.96, 5.71, 0.056, 0.32, 0.056, iron, 0, 0, 0, floor);
+  kit.box(-5.6, 0.815, 5.75, 0.34, 0.024, 0.22, iron, 0, 0, 0, floor);
+  kit.box(-5.6, 1.15, 5.75, 0.92, 0.52, 0.046, shell, 0, 0, 0, floor);
+  kit.box(-5.6, 1.15, 5.774, 0.895, 0.495, 0.005, black, 0, 0, 0, floor);
+  const qingliuCanvas = kit.canvasOf(704, 396);
+  const qingliuMap = kit.texture(qingliuCanvas);
   kit.mesh(
-    new THREE.PlaneGeometry(1.18, 0.29),
-    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(qingliuSign), side: THREE.DoubleSide })),
+    new THREE.PlaneGeometry(0.88, 0.48),
+    kit.keep(new THREE.MeshBasicMaterial({ map: qingliuMap })),
     -5.6,
-    1.56,
+    1.15,
+    5.78,
+    floor,
+  );
+  kit.box(-5.22, 0.90, 5.776, 0.02, 0.004, 0.004, teal, 0, 0, 0, floor);
+  const qingliuDisplay: ScreenSurface = { canvas: qingliuCanvas, map: qingliuMap };
+
+  const qingliuSignCanvas = kit.canvasOf(512, 128);
+  const qingliuSignMap = kit.texture(qingliuSignCanvas);
+  paintSignCanvas(qingliuSignCanvas, '📊 指數化投資：清流君（極簡單螢幕）', '美股只盯 VT · 台股只盯 0050 · 多裝螢幕算我輸', '#73d6aa', '#10211c');
+  kit.mesh(
+    new THREE.PlaneGeometry(1.28, 0.30),
+    kit.keep(new THREE.MeshBasicMaterial({ map: qingliuSignMap, side: THREE.DoubleSide })),
+    -5.6,
+    1.60,
     5.75,
     floor,
   );
@@ -1560,28 +1635,27 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     yOffset: 1.4,
   });
 
-  // Rival Workstation 3: 巴菲特 (x = -5.6, z = 9.35) — Berkshire Top 10 Full Allocation
-  kit.box(-5.6, 0.77, 9.35, 2.2, 0.08, 1.05, walnut, 0, 0, 0, floor);
-  kit.box(-5.6, 0.72, 9.35, 2.24, 0.03, 1.08, brass, 0, 0, 0, floor);
-  kit.box(-6.45, 0.37, 9.35, 0.08, 0.72, 0.85, iron, 0, 0, 0, floor);
-  kit.box(-4.75, 0.37, 9.35, 0.08, 0.72, 0.85, iron, 0, 0, 0, floor);
-  for (const mx of [-6.02, -5.18]) {
-    kit.box(mx, 1.15, 9.03, 0.72, 0.44, 0.05, shell, 0, 0, 0, floor);
-    kit.mesh(new THREE.PlaneGeometry(0.66, 0.38), kit.unlit(0xe5b95c), mx, 1.15, 9.06, floor);
-  }
-  // Coca-Cola Cherry cans on Buffett's desk
+  // Rival Workstation 3: 巴菲特 (x = -5.6, z = 9.35) — 10-Monitor Berkshire Top 10 Rig!
+  kit.box(-5.6, 0.77, 9.35, 2.70, 0.08, 1.10, walnut, 0, 0, 0, floor);
+  kit.box(-5.6, 0.72, 9.35, 2.74, 0.03, 1.13, brass, 0, 0, 0, floor);
+  kit.box(-6.78, 0.37, 9.35, 0.08, 0.72, 0.92, iron, 0, 0, 0, floor);
+  kit.box(-4.42, 0.37, 9.35, 0.08, 0.72, 0.92, iron, 0, 0, 0, floor);
+  kit.box(-5.6, 0.815, 9.66, 0.48, 0.024, 0.16, black, 0, 0, 0, floor);
+  const buffettDisplays = buildTenMonitorRig(-5.6, 9.02, kit.unlit(0xf2cf7e));
+  // Coca-Cola Cherry cans neatly on front-right corner of Buffett's desk
   const cokeMat = kit.material(0xd62424, 0.3, 0.55);
-  for (const kx of [-4.98, -4.88, -4.78]) {
-    kit.mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.115, 10), cokeMat, kx, 0.87, 9.55, floor);
+  for (const kx of [-4.62, -4.51, -4.40]) {
+    kit.mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.115, 10), cokeMat, kx, 0.87, 9.72, floor);
   }
-  const buffettSign = kit.canvasOf(512, 128);
-  paintSignCanvas(buffettSign, '🍒 波克夏專席：巴菲特', '全倉蘋果·可樂·美運通·美銀前十大', '#f2cf7e', '#1e1611');
+  const buffettSignCanvas = kit.canvasOf(512, 128);
+  const buffettSignMap = kit.texture(buffettSignCanvas);
+  paintSignCanvas(buffettSignCanvas, '🍒 波克夏專席：巴菲特（前十大 10 螢幕）', '全倉蘋果·運通·可樂·美銀等十大價值護城河', '#f2cf7e', '#1e1611');
   kit.mesh(
-    new THREE.PlaneGeometry(1.22, 0.29),
-    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(buffettSign), side: THREE.DoubleSide })),
+    new THREE.PlaneGeometry(1.38, 0.31),
+    kit.keep(new THREE.MeshBasicMaterial({ map: buffettSignMap, side: THREE.DoubleSide })),
     -5.6,
-    1.56,
-    9.04,
+    1.69,
+    9.02,
     floor,
   );
   const buffett = createNpcRig(kit, floor, 'buffett', {
@@ -1592,7 +1666,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     glasses: true,
     tie: 0xc8372d,
   });
-  buffett.root.position.set(-5.6, 0, 10.15);
+  buffett.root.position.set(-5.6, 0, 10.18);
   buffett.root.rotation.y = Math.PI;
   spots.push({
     id: 'npc-buffett',
@@ -1600,7 +1674,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     scene: 'floor',
     x: -5.6,
     y: 1.4,
-    z: 10.15,
+    z: 10.18,
     radius: 2.6,
     anchor: buffett.root,
     yOffset: 1.4,
@@ -2802,6 +2876,40 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     }
   }
 
+  let lastRivalSignsKey = '';
+  function updateRivalDeskSigns(market: 'us' | 'tw', baniniSub: string, buffettSub: string): void {
+    const key = `${market}|${baniniSub}|${buffettSub}`;
+    if (key === lastRivalSignsKey) return;
+    lastRivalSignsKey = key;
+
+    paintSignCanvas(
+      baniniSignCanvas,
+      '⚡ 妖股反指標：巴逆逆（10 螢幕全開）',
+      baniniSub,
+      '#ff87a6',
+      '#211119',
+    );
+    baniniSignMap.needsUpdate = true;
+
+    paintSignCanvas(
+      qingliuSignCanvas,
+      '📊 指數化投資：清流君（極簡單螢幕）',
+      market === 'tw' ? '台股唯一鎖定 0050 · 多裝螢幕算我輸' : '全球市場唯一鎖定 VT · 多裝螢幕算我輸',
+      '#73d6aa',
+      '#10211c',
+    );
+    qingliuSignMap.needsUpdate = true;
+
+    paintSignCanvas(
+      buffettSignCanvas,
+      '🍒 波克夏專席：巴菲特（前十大 10 螢幕）',
+      buffettSub,
+      '#f2cf7e',
+      '#1e1611',
+    );
+    buffettSignMap.needsUpdate = true;
+  }
+
   let lastRooftopState: boolean | undefined;
   function updateRooftopSign(unlocked: boolean): void {
     if (unlocked === lastRooftopState) return;
@@ -2951,6 +3059,15 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     qingliu,
     buffett,
     erDoctor,
+    baniniDisplays,
+    qingliuDisplay,
+    buffettDisplays,
+    qingliuSignCanvas,
+    qingliuSignMap,
+    buffettSignCanvas,
+    buffettSignMap,
+    baniniSignCanvas,
+    baniniSignMap,
     raiders,
     pitTraders,
     skyRingSpinner,
@@ -2976,6 +3093,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     updateMarquee,
     updateSkyRing,
     updatePitTraders,
+    updateRivalDeskSigns,
     updateRooftopSign,
     updateElevatorSign,
     updateNewsBroadcast,

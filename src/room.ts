@@ -268,19 +268,45 @@ function plot(g: CanvasRenderingContext2D, prices: number[], x: number, y: numbe
   g.fillStyle = color; g.fill();
 }
 
-function paintDisplay(canvas: HTMLCanvasElement, slot: number, quotes: Record<string, Quote>, histories: Record<string, number[]>, selected: string) {
+function synthesizeSeries(ticker: string, price: number, changePct = 0): number[] {
+  let seed = 0;
+  for (let i = 0; i < ticker.length; i++) seed = (Math.imul(seed, 31) + ticker.charCodeAt(i)) >>> 0;
+  const base = changePct > -95 ? price / (1 + changePct / 100) : price;
+  const pts: number[] = [];
+  for (let k = 0; k < 18; k++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const t = k / 17;
+    const wave = Math.sin(k * 0.72 + (seed % 11)) * 0.008 + ((seed / 4294967296) - 0.5) * 0.006;
+    const interp = base + (price - base) * t;
+    pts.push(Math.max(0.01, Math.round(interp * (1 + wave * (1 - t * 0.4)) * 100) / 100));
+  }
+  pts[pts.length - 1] = price;
+  return pts;
+}
+
+function paintTickerScreen(
+  canvas: HTMLCanvasElement,
+  ticker: string,
+  headerLeft: string,
+  accentColor: string,
+  highlighted: boolean,
+  quotes: Record<string, Quote>,
+  histories: Record<string, number[]>,
+) {
   const g = canvas.getContext('2d')!;
-  const isTwMode = isTwSymbol(selected);
-  const tickers = resolveMonitorTickers(isTwMode ? TW_MONITOR_SYMBOLS : US_MONITOR_SYMBOLS, selected);
-  const ticker = tickers[slot] ?? selected;
-  const isSelected = ticker === selected;
+  const W = 704;
+  const H = 396;
+  g.save();
+  if (canvas.width !== W || canvas.height !== H) {
+    g.scale(canvas.width / W, canvas.height / H);
+  }
+
   const tw = isTwSymbol(ticker);
   const twInfo = tw ? getTwInstrument(ticker) : undefined;
   const shownTicker = tw && twInfo && twInfo.kind === 'stock'
     ? `${displaySymbol(ticker)} ${twInfo.name}`
     : displaySymbol(ticker);
   const q = quotes[ticker];
-  const color = isSelected ? '#ffb86d' : (slot % 3 === 0 ? '#80becf' : slot % 3 === 2 ? '#9fcab8' : '#88ecc9');
 
   const pct = q?.change;
   const hasPct = pct !== undefined && Number.isFinite(pct);
@@ -292,12 +318,11 @@ function paintDisplay(canvas: HTMLCanvasElement, slot: number, quotes: Record<st
   const pctBg = !hasPct
     ? '#162833'
     : (tw ? (pct! >= 0 ? '#4e1d1e' : '#133c2e') : (pct! >= 0 ? '#133c2e' : '#4e1d1e'));
-  const chartColor = hasPct ? pctColor : color;
+  const chartColor = hasPct ? pctColor : accentColor;
 
-  const {width: w, height: h} = canvas;
-  g.fillStyle = '#0a151c'; g.fillRect(0, 0, w, h);
-  g.fillStyle = isSelected ? '#1d2d36' : '#132630'; g.fillRect(0, 0, w, 30);
-  g.fillStyle = color; g.fillRect(0, 0, 6, 30);
+  g.fillStyle = '#0a151c'; g.fillRect(0, 0, W, H);
+  g.fillStyle = highlighted ? '#1d2d36' : '#132630'; g.fillRect(0, 0, W, 30);
+  g.fillStyle = accentColor; g.fillRect(0, 0, 6, 30);
 
   const label = (str: string, x: number, y: number, size: number, ink: string, bold = false, right = false) => {
     g.textAlign = right ? 'right' : 'left';
@@ -307,15 +332,20 @@ function paintDisplay(canvas: HTMLCanvasElement, slot: number, quotes: Record<st
     g.textAlign = 'left';
   };
 
-  label(
-    (q?.referenceOnly ? 'HX / SESSION CLOSE' : 'HX / EQUITIES') + (isSelected ? '  ★ FOCUS' : ''),
-    15, 20, 14, isSelected ? '#ffd7a8' : '#cde5e9', true,
-  );
-  label(tw ? 'TW / TWD' : 'US / USD', w - 16, 20, 13, color, false, true);
+  label(headerLeft, 15, 20, 14, highlighted ? '#ffd7a8' : '#cde5e9', true);
+  label(tw ? 'TW / TWD' : 'US / USD', W - 16, 20, 13, accentColor, false, true);
+
+  const rawSeries = (q && histories[ticker]?.length && histories[ticker]!.length >= 2)
+    ? histories[ticker]!
+    : (q?.history && q.history.length >= 2)
+      ? q.history
+      : (q && Number.isFinite(q.price) && q.price > 0)
+        ? synthesizeSeries(ticker, q.price, q.change ?? 0)
+        : [];
 
   if (q?.referenceOnly) {
-    label(shownTicker, 24, 94, 46, '#e7f3f2', true);
-    label((tw ? 'NT$' : '$') + q.price.toFixed(2), 24, 168, 52, '#f3fbf9', true);
+    label(shownTicker, 24, 94, tw ? 40 : 46, '#e7f3f2', true);
+    label((tw ? 'NT$' : '$') + q.price.toFixed(2), 24, 168, 50, '#f3fbf9', true);
     if (hasPct) {
       g.font = 'bold 34px Consolas, monospace';
       const bw = g.measureText(pctStr).width + 26;
@@ -325,18 +355,19 @@ function paintDisplay(canvas: HTMLCanvasElement, slot: number, quotes: Record<st
     } else {
       label('CHG —', 24, 220, 28, '#94a8b4', true);
     }
-    if (q.history && q.history.length > 1) plot(g, q.history, 360, 68, w - 384, 176, chartColor);
-    label((q.marketDate || 'DATE UNAVAILABLE') + (tw ? '  /  TAIPEI' : '  /  US EASTERN'), 24, 298, 22, '#c1d3da');
-    g.fillStyle = '#20343f'; g.fillRect(0, h - 48, w, 1);
-    label(q.source || (tw ? 'TW EQUITIES' : 'US EQUITIES'), 24, h - 21, 14, color);
-    label('CLOSING PRICE', w - 20, h - 21, 14, '#b9c9cd', false, true);
+    if (rawSeries.length > 1) plot(g, rawSeries, 352, 66, W - 376, 182, chartColor);
+    label((q.marketDate || 'RECENT CLOSE') + (tw ? '  /  TAIPEI' : '  /  US EASTERN'), 24, 298, 22, '#c1d3da');
+    g.fillStyle = '#20343f'; g.fillRect(0, H - 48, W, 1);
+    label(q.source || (tw ? 'TW EQUITIES' : 'US EQUITIES'), 24, H - 21, 14, accentColor);
+    label('CLOSING PRICE', W - 20, H - 21, 14, '#b9c9cd', false, true);
+    g.restore();
     return;
   }
 
   label(shownTicker, 18, 74, tw ? 34 : 38, '#eef7f6', true);
   label(
-    q ? (tw ? tpeClock.format(q.time) + ' TPE' : etClock.format(q.time) + ' ET') : 'AWAITING TAPE',
-    w - 18, 70, 15, '#94aab6', false, true,
+    q && q.time ? (tw ? tpeClock.format(q.time) + ' TPE' : etClock.format(q.time) + ' ET') : 'LIVE QUOTE',
+    W - 18, 70, 15, '#94aab6', false, true,
   );
   label(q ? (tw ? 'NT$' : '$') + q.price.toFixed(2) : '—', 18, 120, 34, '#f3fbf9', true);
 
@@ -345,16 +376,28 @@ function paintDisplay(canvas: HTMLCanvasElement, slot: number, quotes: Record<st
   const badgeText = hasPct ? pctStr : '0.00%';
   const bw = Math.max(126, g.measureText(hasPct ? pctStr : badgeText).width + 26);
   g.fillStyle = pctBg;
-  g.fillRect(w - 18 - bw, 87, bw, 42);
+  g.fillRect(W - 18 - bw, 87, bw, 42);
   g.strokeStyle = pctColor;
   g.lineWidth = 1.5;
-  g.strokeRect(w - 18 - bw, 87, bw, 42);
-  label(pctStr, w - 31, 118, 30, pctColor, true, true);
+  g.strokeRect(W - 18 - bw, 87, bw, 42);
+  label(pctStr, W - 31, 118, 30, pctColor, true, true);
 
-  plot(g, (q && histories[ticker]) || [], 18, 142, w - 36, h - 202, chartColor);
-  g.fillStyle = '#20343f'; g.fillRect(0, h - 48, w, 1);
-  label(q?.source || 'AWAITING DATA', 18, h - 21, 14, color);
-  if (q) label('TODAY %  /  LAST TRADE', w - 18, h - 21, 13, '#8ba0ab', false, true);
+  plot(g, rawSeries, 18, 142, W - 36, H - 202, chartColor);
+  g.fillStyle = '#20343f'; g.fillRect(0, H - 48, W, 1);
+  label(q?.source || 'LIVE FEED', 18, H - 21, 14, accentColor);
+  if (q) label('TODAY %  /  LAST TRADE', W - 18, H - 21, 13, '#8ba0ab', false, true);
+  g.restore();
+}
+
+function paintDisplay(canvas: HTMLCanvasElement, slot: number, quotes: Record<string, Quote>, histories: Record<string, number[]>, selected: string) {
+  const isTwMode = isTwSymbol(selected);
+  const tickers = resolveMonitorTickers(isTwMode ? TW_MONITOR_SYMBOLS : US_MONITOR_SYMBOLS, selected);
+  const ticker = tickers[slot] ?? selected;
+  const isSelected = ticker === selected;
+  const color = isSelected ? '#ffb86d' : (slot % 3 === 0 ? '#80becf' : slot % 3 === 2 ? '#9fcab8' : '#88ecc9');
+  const q = quotes[ticker];
+  const headerLeft = (q?.referenceOnly ? 'HX / SESSION CLOSE' : 'HX / EQUITIES') + (isSelected ? '  ★ FOCUS' : '');
+  paintTickerScreen(canvas, ticker, headerLeft, color, isSelected, quotes, histories);
 }
 
 function isChainVisible(obj: THREE.Object3D | null): boolean {
@@ -1031,9 +1074,9 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       if (x > -5.21 && x < -2.64 && z > -3.55 && z < -2.61) return false;
       // Quant Kai's desk & 3 Rival Trader desks + Weapon Rack
       if (x > -6.80 && x < -4.40 && z > -1.65 && z < -.10) return false;
-      if (x > -6.80 && x < -4.40 && z > 1.85 && z < 3.25) return false;
+      if (x > -7.08 && x < -4.12 && z > 1.85 && z < 3.25) return false;
       if (x > -6.80 && x < -4.40 && z > 5.35 && z < 6.75) return false;
-      if (x > -6.85 && x < -4.35 && z > 8.65 && z < 10.10) return false;
+      if (x > -7.10 && x < -4.10 && z > 8.65 && z < 10.10) return false;
       if (x > 2.25 && x < 3.65 && z > -3.22 && z < -2.42) return false;
       // 4 Island Trading Pods + 2 Standing Floor Brokers in North Pit
       if (Math.abs(x + 4.85) < 1.52 && (Math.abs(z + 9.6) < 1.05 || Math.abs(z + 6.15) < 1.05)) return false;
@@ -1448,6 +1491,50 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       }
       latest = Object.fromEntries(Object.entries(quotes).map(([symbol, quote]) => [symbol, {...quote}]));
       displays.forEach(({canvas, map}, i) => {paintDisplay(canvas, i, quotes, histories, selected); map.needsUpdate = true;});
+      dirty = true;
+    },
+    setRivalMonitors(
+      quotes: Record<string, Quote>,
+      config: {
+        market: 'us' | 'tw';
+        buffettHoldings: ReadonlyArray<{ symbol: string; shares: number }>;
+        baniniHoldings: ReadonlyArray<{ symbol: string; shares: number }>;
+        qingliuSymbol: string;
+        baniniSignSub: string;
+        buffettSignSub: string;
+      },
+    ) {
+      world.updateRivalDeskSigns(config.market, config.baniniSignSub, config.buffettSignSub);
+
+      // 1. 巴菲特 10 台螢幕：播放前十大持股即時線圖
+      world.buffettDisplays.forEach(({ canvas, map }, idx) => {
+        const h = config.buffettHoldings[idx] ?? config.buffettHoldings[0] ?? { symbol: config.market === 'tw' ? '2330.TW' : 'AAPL', shares: 0 };
+        const header = `BERKSHIRE #${idx + 1}` + (h.shares > 0 ? `  ·  持有 ${h.shares}股` : '');
+        paintTickerScreen(canvas, h.symbol, header, '#f2cf7e', idx === 2, quotes, histories);
+        map.needsUpdate = true;
+      });
+
+      // 2. 清流君 1 台極簡螢幕：美股播 VT、台股播 0050
+      paintTickerScreen(
+        world.qingliuDisplay.canvas,
+        config.qingliuSymbol,
+        config.market === 'tw' ? 'QINGLIU  ·  台股唯一鎖定 0050' : 'QINGLIU  ·  全球全市場指數 ETF (VT)',
+        '#73d6aa',
+        true,
+        quotes,
+        histories,
+      );
+      world.qingliuDisplay.map.needsUpdate = true;
+
+      // 3. 巴逆逆 10 台螢幕：即時播放她當下買進的 10 檔持股
+      world.baniniDisplays.forEach(({ canvas, map }, idx) => {
+        const h = config.baniniHoldings[idx] ?? config.baniniHoldings[0] ?? { symbol: config.market === 'tw' ? '2327.TW' : 'GME', shares: 0 };
+        const roleTag = idx < 3 ? '5x重倉' : 'FOMO持股';
+        const header = `BANINI ${roleTag} #${idx + 1}` + (h.shares > 0 ? `  ·  ${h.shares}股` : '');
+        paintTickerScreen(canvas, h.symbol, header, '#ff87a6', idx < 3, quotes, histories);
+        map.needsUpdate = true;
+      });
+
       dirty = true;
     },
     setComedyState(next: ComedyRoomState) {

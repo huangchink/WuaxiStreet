@@ -28,7 +28,8 @@ export const QINGLIU_WEIGHTS: readonly { symbol: string; weight: number }[] = [
 ]
 
 export const BANINI_MEME_SYMBOLS: readonly string[] = [
-  'GME', 'AMC', 'MSTR', 'SMCI', 'CVNA', 'MARA', 'RIOT', 'IONQ', 'SOUN', 'TSLA', 'PLTR',
+  'GME', 'MSTR', 'SMCI', 'AMC', 'MARA', 'RIOT', 'IONQ', 'SOUN', 'PLTR', 'RKLB',
+  'HOOD', 'CVNA', 'COIN', 'TSLA',
 ]
 
 // 台股清流君：75% 0050 + 25% 00713
@@ -44,7 +45,8 @@ export const TW_VALUE_CANDIDATES: readonly string[] = [
 ]
 
 export const TW_BANINI_MEME_SYMBOLS: readonly string[] = [
-  '2327.TW', '2603.TW', '2609.TW', '3231.TW', '2382.TW', '3035.TW', '3661.TW', '6669.TW', '3443.TW', '2498.TW',
+  '2327.TW', '2603.TW', '3231.TW', '2609.TW', '2382.TW', '2498.TW', '2615.TW', '3017.TW', '2376.TW', '2409.TW',
+  '3035.TW', '3661.TW', '6669.TW', '3443.TW',
 ]
 
 export interface StockWeight {
@@ -52,14 +54,16 @@ export interface StockWeight {
   weight: number
 }
 
-/** 巴菲特台股隨機價值投資：每次開局隨機挑選 5–7 檔具護城河台股價值股並分配權重（加總為 1） */
-export function pickRandomTwValueWeights(rng: () => number = Math.random): StockWeight[] {
+/** 巴菲特台股隨機價值投資：預設隨機挑選 5–7 檔（可指定 fixedCount 如 10 檔對應十螢幕）並分配權重（加總為 1） */
+export function pickRandomTwValueWeights(rng: () => number = Math.random, fixedCount?: number): StockWeight[] {
   const pool = [...TW_VALUE_CANDIDATES]
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1))
     ;[pool[i], pool[j]] = [pool[j]!, pool[i]!]
   }
-  const count = 5 + Math.floor(rng() * 3)
+  const count = fixedCount !== undefined
+    ? Math.max(1, Math.min(pool.length, Math.trunc(fixedCount)))
+    : 5 + Math.floor(rng() * 3)
   const picked = pool.slice(0, count)
   const rawWeights = picked.map(() => 0.4 + rng() * 1.2)
   const sum = rawWeights.reduce((acc, w) => acc + w, 0)
@@ -185,17 +189,17 @@ export class RivalLeague {
     this.startingCash = startingCash
     this.needsLiveAnchor = !initialMarks
     if (market === 'tw') {
-      this.buffettWeights = pickRandomTwValueWeights()
+      this.buffettWeights = pickRandomTwValueWeights(Math.random, 10)
       this.qingliuWeights = TW_QINGLIU_WEIGHTS
       this.memePool = TW_BANINI_MEME_SYMBOLS
-      this.baniniActiveSymbols = ['2327.TW', '2603.TW', '3231.TW']
-      this.baniniNote = `5x 融資追高 ${this.baniniActiveSymbols.map(formatTwLabel).join(' · ')}，台股航海王與 AI 飆股這波一定噴出去！`
+      this.baniniActiveSymbols = TW_BANINI_MEME_SYMBOLS.slice(0, 10)
+      this.baniniNote = `5x 融資重倉 ${this.baniniActiveSymbols.slice(0, 3).map(formatTwLabel).join(' · ')} 等 10 檔飆股，這波一定噴出去！`
     } else {
       this.buffettWeights = BUFFETT_WEIGHTS
       this.qingliuWeights = QINGLIU_WEIGHTS
       this.memePool = BANINI_MEME_SYMBOLS
-      this.baniniActiveSymbols = ['GME', 'MSTR', 'SMCI']
-      this.baniniNote = '5x 融資掃進 GME · MSTR · SMCI，這次一定反彈噴出去！'
+      this.baniniActiveSymbols = BANINI_MEME_SYMBOLS.slice(0, 10)
+      this.baniniNote = '5x 融資掃進 GME · MSTR · SMCI 等 10 檔妖股，十台螢幕全開盯盤！'
     }
     this.initPortfolios(initialMarks ?? {})
   }
@@ -208,23 +212,34 @@ export class RivalLeague {
       ? ['00713.TW', '0050.TW']
       : ['VEA', 'BND', 'VTI']
 
+    // Banini concentrates ~93% in her top 3 FOMO picks + ~1% each across 7 secondary meme stocks (all 10 held!)
+    const baniniWeights: StockWeight[] = this.baniniActiveSymbols.map((symbol, idx) => ({
+      symbol,
+      weight: idx < 3 ? 0.31 : 0.01,
+    }))
+
     this.buffett = allocatePortfolio(this.startingCash, this.buffettWeights, marks, buffettTopUp)
     this.qingliu = allocatePortfolio(this.startingCash, this.qingliuWeights, marks, qingliuTopUp)
     this.banini = allocatePortfolio(
       this.startingCash,
-      this.baniniActiveSymbols.map(symbol => ({ symbol, weight: 1 / this.baniniActiveSymbols.length })),
+      baniniWeights,
       marks,
-      this.baniniActiveSymbols,
+      this.baniniActiveSymbols.slice(0, 3),
     )
   }
 
   /** Returns all ticker symbols held or watched by NPCs so live quote feeds keep their marks updated. */
   getWatchedSymbols(): string[] {
     const set = new Set<string>()
+    if (this.market === 'us') set.add('VT')
     for (const w of this.buffettWeights) set.add(w.symbol)
     for (const w of this.qingliuWeights) set.add(w.symbol)
     for (const sym of this.baniniActiveSymbols) set.add(sym)
     return [...set]
+  }
+
+  getBaniniActiveSymbols(): readonly string[] {
+    return this.baniniActiveSymbols
   }
 
   getBuffettWeights(): readonly StockWeight[] {

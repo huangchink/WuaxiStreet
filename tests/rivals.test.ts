@@ -122,4 +122,17 @@ test('三大 PK 對手（巴逆逆 / 清流君 / 巴菲特）持倉、排名與 
     const npc = getNpcReaction(npcId, { mode: 'auto', scene: 'floor' })
     assert.ok(npc.line.length > 0)
   }
+
+  // Verify 10-monitor holdings for Buffett & Banini + VT support for Qingliu's single monitor
+  const vtInfo = getInstrument('VT')
+  assert.equal(vtInfo?.symbol, 'VT')
+  assert.equal(vtInfo?.kind, 'etf')
+  assert.ok(league.getWatchedSymbols().includes('VT'))
+  assert.equal(league.getBuffettWeights().length, 10)
+  assert.equal(league.getBaniniActiveSymbols().length, 10)
+  assert.equal(banini.holdings.length, 10)
+
+  const twLeague = new RivalLeague(300_000, undefined, 'tw')
+  assert.equal(twLeague.getBuffettWeights().length, 10)
+  assert.equal(twLeague.getBaniniActiveSymbols().length, 10)
 })
