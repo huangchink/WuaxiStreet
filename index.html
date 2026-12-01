@@ -14,7 +14,14 @@
     <div class="topinner">
       <a class="wordmark" href="#floor" aria-label="華西街操盤手 交易大廳"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span>華西街操盤手<span class="brand-dot">.</span></a>
       <nav aria-label="工作區"><a href="#floor" class="nav-active" id="nav-floor">交易大廳</a><a href="#portfolio" id="nav-book">我的帳本</a></nav>
-      <div class="header-end"><button class="help" id="help"><span class="help-mark">?</span><span>操作指南</span></button><span class="divider"></span><span class="avatar" title="華西街單人交易桌">華</span></div>
+      <div class="header-end">
+        <button class="help" id="btn-menu"><span>🏠 模式選單</span></button>
+        <button class="help" id="btn-career"><span>🏪 生涯商店</span></button>
+        <span class="career-pill" id="career-badge" title="目前職涯等級與戰利品錢包">Day 1 · Lv.1</span>
+        <button class="help" id="help"><span class="help-mark">?</span><span>操作指南</span></button>
+        <span class="divider"></span>
+        <span class="avatar" title="華西街單人交易桌">華</span>
+      </div>
     </div>
   </header>
 
@@ -64,7 +71,22 @@
               </div>
             </div>
           </aside>
-          <div class="raid-banner" id="raid-banner" hidden></div>
+          <div class="scene-banners">
+            <div class="scenario-bar" id="scenario-bar" hidden>
+              <strong id="scenario-name">歷史劇本</strong>
+              <span id="scenario-date">2024/11/05</span>
+              <span class="scen-prog" id="scenario-progress">0%</span>
+              <div class="scen-controls">
+                <button type="button" id="scen-pause">⏸ 暫停</button>
+                <button type="button" class="scen-spd chosen" data-spd="1">1x</button>
+                <button type="button" class="scen-spd" data-spd="2">2x</button>
+                <button type="button" class="scen-spd" data-spd="5">5x</button>
+                <button type="button" id="scen-event">⚡ 事件</button>
+              </div>
+            </div>
+            <div class="event-banner" id="event-banner" hidden></div>
+            <div class="raid-banner" id="raid-banner" hidden></div>
+          </div>
           <div class="frame-corner tl"></div><div class="frame-corner tr"></div><div class="frame-corner bl"></div><div class="frame-corner br"></div>
           <span class="crosshair" id="crosshair" hidden>+</span>
           <div class="scene-caption">
@@ -92,6 +114,7 @@
             <button type="button" class="gag-btn" id="btn-woodfish" title="敲電子木魚積功德">🪵 敲木魚</button>
             <button type="button" class="gag-btn" id="btn-coffee" title="狂乾濃縮咖啡">☕ 喝咖啡</button>
             <button type="button" class="gag-btn" id="btn-coin" title="擲命運硬幣決定買賣">🪙 擲硬幣</button>
+            <button type="button" class="gag-btn" id="btn-event" title="隨機觸發川普 TACO / 開戰 / 馬斯克發推等財經突發事件">⚡ 突發新聞</button>
             <button type="button" class="gag-btn danger" id="btn-panic" title="掀蓋／拍下 PANIC 一鍵清倉">🚨 PANIC</button>
             <button type="button" class="gag-btn" id="btn-scene" title="切換樓層場景">🌬️ 43F天台</button>
             <button type="button" class="gag-btn" id="btn-taipei" title="搭電梯下樓逛台北（放假開放）">🏖️ 逛台北</button>

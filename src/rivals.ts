@@ -326,13 +326,13 @@ export class RivalLeague {
     let playerMarkedHoldings = 0
     if (playerAccount) {
       for (const [symbol, qty] of Object.entries(playerAccount.positions)) {
-        if (!qty || qty <= 0) continue
+        if (!qty) continue
         const px = playerAccount.quotes[symbol]?.price ?? resolvePrice(symbol, marks)
         const mv = round2(qty * px)
         playerMarkedHoldings += mv
         playerHoldings.push({ symbol, shares: qty, price: px, marketValue: mv })
       }
-      playerHoldings.sort((a, b) => b.marketValue - a.marketValue)
+      playerHoldings.sort((a, b) => Math.abs(b.marketValue) - Math.abs(a.marketValue))
     }
     const playerEquity = playerAccount ? round2(playerAccount.cash + playerMarkedHoldings) : playerStart
 

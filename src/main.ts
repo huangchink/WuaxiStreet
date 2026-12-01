@@ -8,8 +8,8 @@ import {
 } from './market-board';
 import { createRoom } from './room';
 import type { RaidEvent, RoomTarget, WeaponId } from './room';
-import { TradingEngine, SYMBOLS, QUOTE_FRESH_MS, holdingStats } from './engine';
-import type { Order, Side, Snapshot, SymbolId } from './engine';
+import { TradingEngine, SYMBOLS, QUOTE_FRESH_MS, buildCandles, computeMa, holdingStats, isEtfSymbol } from './engine';
+import type { EngineOptions, Order, OrderType, Side, Snapshot, SymbolId, Tick } from './engine';
 import { getLiveStatus, LiveClient } from './live';
 import type { LiveStatus, LivePhase } from './live';
 import { classifyTwSession, classifyUsSession } from './sessions';
@@ -44,9 +44,28 @@ import {
 } from './comedy';
 import type { InteractId, NpcId, NpcState, SceneId } from './comedy';
 import { SoundBoard } from './sfx';
+import {
+  EventDirector,
+  HISTORICAL_SCENARIOS,
+  ScenarioRunner,
+  getEventImpactPct,
+} from './events';
+import type { MarketEvent, ScenarioId } from './events';
+import {
+  ACHIEVEMENT_CATALOG,
+  UPGRADE_CATALOG,
+  buyUpgrade,
+  getCareerRank,
+  getDailyGoal,
+  loadCareer,
+  recordShiftSettlement,
+  resetCareer,
+  saveCareer,
+} from './career';
+import type { CareerSave, SettlementOutcome, UpgradeId } from './career';
 
-type Panel = 'terminal' | 'book' | 'finish' | 'summary' | 'help' | 'mode' | 'fortune' | 'outing' | 'news' | 'pk' | 'wall';
-type Mode = 'auto' | 'practice' | 'holiday' | 'live';
+type Panel = 'terminal' | 'book' | 'finish' | 'summary' | 'help' | 'mode' | 'fortune' | 'outing' | 'news' | 'pk' | 'wall' | 'menu' | 'career' | 'tutorial';
+type Mode = 'auto' | 'practice' | 'scenario' | 'holiday' | 'live';
 
 interface UpstreamQuote {
   price: number;
@@ -78,7 +97,7 @@ const activeInstrument = (symbol: SymbolId): InstrumentInfo | undefined =>
   isTwSymbol(symbol) ? getTwInstrument(symbol) : getInstrument(symbol);
 const companyName = (symbol: SymbolId): string => activeInstrument(symbol)?.name ?? symbol;
 const heldSymbols = (account?: Snapshot): SymbolId[] => account
-  ? Object.keys(account.positions).filter(s => (account.positions[s] ?? 0) > 0).sort((a, b) => a.localeCompare(b))
+  ? Object.keys(account.positions).filter(s => (account.positions[s] ?? 0) !== 0).sort((a, b) => a.localeCompare(b))
   : [];
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const twd = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -126,9 +145,43 @@ const node = (tag: string, value: string, cls?: string) => {
   return element;
 };
 
+let careerSave: CareerSave = loadCareer();
+let currentLeverage: 1 | 2 | 5 = 2;
+let chartKind: 'line' | 'candles' = 'candles';
+let orderKind: OrderType = 'market';
+let careerTab: 'shop' | 'achievements' | 'history' = 'shop';
+let tutorialStep = 0;
+
+function careerMaxAllowedLeverage(): number {
+  return careerSave.upgrades.includes('margin_5x') ? 5 : 2;
+}
+
+function engineOptionsFor(m: MarketMode): EngineOptions {
+  const vip = careerSave.upgrades.includes('vip_fee');
+  const maxLev = Math.min(currentLeverage, careerMaxAllowedLeverage());
+  if (m === 'tw') {
+    return {
+      feeRate: 0.001425 * (vip ? 0.28 : 0.6),
+      sellTaxRate: 0.003,
+      etfSellTaxRate: 0.001,
+      maxLeverage: maxLev,
+      allowShort: maxLev >= 1,
+      maintenanceRatio: 0.15,
+    };
+  }
+  return {
+    feeRate: vip ? 0.00015 : 0.0005,
+    sellTaxRate: 0,
+    etfSellTaxRate: 0,
+    maxLeverage: maxLev,
+    allowShort: maxLev >= 1,
+    maintenanceRatio: 0.15,
+  };
+}
+
 const autoEngines: Record<MarketMode, TradingEngine> = {
-  us: new TradingEngine(10_000),
-  tw: new TradingEngine(300_000),
+  us: new TradingEngine(10_000, engineOptionsFor('us')),
+  tw: new TradingEngine(300_000, engineOptionsFor('tw')),
 };
 const autoSeededByMarket: Record<MarketMode, boolean> = { us: false, tw: false };
 const lastAutoTickTimeByMarket: Record<MarketMode, number> = { us: 0, tw: 0 };
@@ -166,9 +219,22 @@ let pendingLiveId = '';
 let requestedFinish = false;
 let toastTimer = 0;
 const anchor: Record<MarketMode, Record<Mode, Partial<Record<SymbolId, number>>>> = {
-  us: { auto: {}, practice: {}, holiday: {}, live: {} },
-  tw: { auto: {}, practice: {}, holiday: {}, live: {} },
+  us: { auto: {}, practice: {}, scenario: {}, holiday: {}, live: {} },
+  tw: { auto: {}, practice: {}, scenario: {}, holiday: {}, live: {} },
 };
+
+const eventDirector = new EventDirector(careerSave.upgrades.includes('insider_antenna') ? 3000 : 0);
+let scenarioRunner: ScenarioRunner | null = null;
+let lastScenarioStepAt = 0;
+let lastRandomEventAt = 0;
+let shiftRaidsCleared = 0;
+let shiftShortProfits = false;
+let shiftTacoSeen = 0;
+let shiftMarginCalls = 0;
+let lastObservedLiqCount = 0;
+let lastObservedSettled = false;
+let lastSettlementOutcome: SettlementOutcome | null = null;
+let lastAnnouncedEventAt = 0;
 
 const activeEngine = () => autoEngines[activeMarket];
 const activeSession = () => sessionsByMarket[activeMarket];
@@ -255,9 +321,34 @@ function setScene(next: SceneId) {
   render();
 }
 
+function syncCareerBuffs() {
+  eventDirector.preWarnMs = careerSave.upgrades.includes('insider_antenna') ? 3000 : 0;
+  if (scenarioRunner) {
+    scenarioRunner.director.preWarnMs = eventDirector.preWarnMs;
+  }
+  const hasArmor = careerSave.upgrades.includes('riot_door');
+  room?.setCombatBonuses({
+    damageMult: hasArmor ? 1.4 : 1,
+    damageTakenMult: hasArmor ? 0.65 : 1,
+  });
+  currentLeverage = Math.min(currentLeverage, careerMaxAllowedLeverage()) as 1 | 2 | 5;
+  autoEngines.us.updateOptions(engineOptionsFor('us'));
+  autoEngines.tw.updateOptions(engineOptionsFor('tw'));
+}
+
+function announceMarketEvent(ev: MarketEvent) {
+  const now = Date.now();
+  if (now - lastAnnouncedEventAt < 600) return;
+  lastAnnouncedEventAt = now;
+  if (ev.id === 'trump_taco_flip' || ev.id === 'trump_tariff_shock') shiftTacoSeen += 1;
+  sfx.play(ev.tone === 'bull' ? 'pop' : 'news');
+  spawnFx(`${ev.icon} ${ev.title}`);
+  setWhisper(`【${ev.tag}】${ev.headline}`, 8500);
+}
+
 function ensureAutoSeededSymbol(symbol: SymbolId, now = Date.now(), m: MarketMode = activeMarket) {
   const engine = autoEngines[m];
-  const canTrade = mode === 'practice' || (mode === 'auto' && sessionsByMarket[m].tradable);
+  const canTrade = mode === 'practice' || mode === 'scenario' || (mode === 'auto' && sessionsByMarket[m].tradable);
   if (!canTrade || engine.snapshot().settled) return;
   const snap = engine.snapshot();
   if (snap.quotes[symbol] && now - snap.quotes[symbol]!.time < QUOTE_FRESH_MS) return;
@@ -275,7 +366,7 @@ function ensureAutoSeededSymbol(symbol: SymbolId, now = Date.now(), m: MarketMod
 
 function scheduleAutoFillTick(symbol: SymbolId, m: MarketMode = activeMarket) {
   const engine = autoEngines[m];
-  const canTrade = mode === 'practice' || (mode === 'auto' && sessionsByMarket[m].tradable);
+  const canTrade = mode === 'practice' || mode === 'scenario' || (mode === 'auto' && sessionsByMarket[m].tradable);
   if (!canTrade || engine.snapshot().settled) return;
   window.setTimeout(() => {
     const now = Date.now();
@@ -284,7 +375,7 @@ function scheduleAutoFillTick(symbol: SymbolId, m: MarketMode = activeMarket) {
     const inst = isTwSymbol(symbol) ? getTwInstrument(symbol) : getInstrument(symbol);
     const basePx = uq?.price ?? liveMarks[symbol] ?? snap.quotes[symbol]?.price ?? inst?.price;
     if (basePx && Number.isFinite(basePx) && basePx > 0 && !snap.settled) {
-      const jitter = mode === 'practice' ? 1 + (Math.random() - 0.5) * 0.002 : 1;
+      const jitter = (mode === 'practice' || mode === 'scenario') ? 1 + (Math.random() - 0.5) * 0.002 : 1;
       const px = Math.round(basePx * jitter * 100) / 100;
       const tickTime = Math.max(now, lastAutoTickTimeByMarket[m] + 1);
       lastAutoTickTimeByMarket[m] = tickTime;
@@ -292,7 +383,7 @@ function scheduleAutoFillTick(symbol: SymbolId, m: MarketMode = activeMarket) {
       engine.tick({ symbol, price: px, time: tickTime }, tickTime);
       liveMarks[symbol] = px;
     }
-    if (mode !== 'practice') void pollQuotes();
+    if (mode === 'auto') void pollQuotes();
     render();
   }, 350);
 }
@@ -341,7 +432,7 @@ function applyAutoQuotes(data: QuotesResponse, targetMarket: MarketMode) {
   lastQuotesSuccessAtByMarket[targetMarket] = now;
   autoQuotesSourceByMarket[targetMarket] = data.source || (targetMarket === 'tw' ? '即時台股報價' : '即時美股報價');
 
-  if (mode === 'practice') return;
+  if (mode === 'practice' || mode === 'scenario') return;
 
   const engine = autoEngines[targetMarket];
   if (!sessionsByMarket[targetMarket].tradable) {
@@ -353,7 +444,7 @@ function applyAutoQuotes(data: QuotesResponse, targetMarket: MarketMode) {
     ([symbol, q]) => !symbol.startsWith('^') && q && Number.isFinite(q.price) && q.price > 0,
   );
   if (!autoSeededByMarket[targetMarket]) {
-    const freshEngine = new TradingEngine(targetMarket === 'tw' ? 300_000 : 10_000);
+    const freshEngine = new TradingEngine(targetMarket === 'tw' ? 300_000 : 10_000, engineOptionsFor(targetMarket));
     autoEngines[targetMarket] = freshEngine;
     anchor[targetMarket].auto = {};
     let seedTime = now - 6000;
@@ -387,7 +478,7 @@ function applyAutoQuotes(data: QuotesResponse, targetMarket: MarketMode) {
 }
 
 async function pollQuotes() {
-  if (document.hidden) return;
+  if (document.hidden || mode === 'scenario') return;
   const targetMarket = activeMarket;
   try {
     const engineSnap = autoEngines[targetMarket].snapshot();
@@ -462,6 +553,7 @@ const isHolidayOpen = () => mode === 'holiday' || (mode === 'auto' && !activeSes
 const showingCloses = () => mode === 'holiday' || (mode === 'auto' && !activeSession().tradable) || (mode === 'live' && activeMarket === 'us' && liveStatus?.market === 'closed');
 
 function source() {
+  if (mode === 'scenario' && scenarioRunner) return `歷史劇本 · ${scenarioRunner.scenario.title}`;
   if (mode === 'practice') return activeMarket === 'tw' ? '模擬練習盤 · 台股參考波動' : '模擬練習盤 · 美股參考波動';
   if (mode === 'live' && activeMarket === 'us') return liveStatus?.source || '授權即時行情';
   return autoQuotesSourceByMarket[activeMarket];
@@ -469,6 +561,7 @@ function source() {
 
 function marketInfo() {
   if (mode === 'holiday') return '休市放假 · 收盤行情';
+  if (mode === 'scenario' && scenarioRunner) return `🎬 歷史劇本 (${scenarioRunner.speed}x) · ${scenarioRunner.paused ? '已暫停' : '進行中'}`;
   if (mode === 'practice') return activeMarket === 'tw' ? '🎮 台股模擬盤 · 24H練習中' : '🎮 美股模擬盤 · 24H練習中';
   if (mode === 'auto') {
     const sess = activeSession();
@@ -480,6 +573,67 @@ function marketInfo() {
   if (liveStatus?.market === 'closed') return '專線即時 · 休市';
   if (liveStatus?.connection !== 'online' || liveStatus.market !== 'open') return '專線即時 · 等待行情';
   return '專線即時 · 盤中';
+}
+
+function drawCandles(canvas: HTMLCanvasElement, ticks: readonly Tick[], fallbackPositive: boolean) {
+  const width = Math.max(1, canvas.clientWidth), height = Math.max(1, canvas.clientHeight);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.scale(dpr, dpr);
+  ctx.strokeStyle = '#34393b'; ctx.lineWidth = .6;
+  for (let y = 12; y < height; y += 20) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(width, y); ctx.stroke(); }
+
+  const candles = buildCandles(ticks, Math.max(1, Math.ceil(ticks.length / 24)));
+  if (candles.length < 2) {
+    draw(canvas, ticks.map(t => t.price), fallbackPositive, true);
+    return;
+  }
+
+  let lo = Infinity, hi = -Infinity;
+  for (const c of candles) {
+    if (c.low < lo) lo = c.low;
+    if (c.high > hi) hi = c.high;
+  }
+  const y = (p: number) => hi === lo ? height / 2 : 5 + (hi - p) * (height - 10) / (hi - lo);
+  const slotW = (width - 8) / candles.length;
+  const bodyW = Math.max(3, Math.min(11, slotW * 0.65));
+  const upTone = activeMarket === 'tw' ? '#ff7b72' : '#73d6aa';
+  const downTone = activeMarket === 'tw' ? '#6cd9a5' : '#fc948a';
+
+  candles.forEach((c, idx) => {
+    const cx = 4 + (idx + 0.5) * slotW;
+    const isUp = c.close >= c.open;
+    const tone = isUp ? upTone : downTone;
+    ctx.strokeStyle = tone;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(cx, y(c.high));
+    ctx.lineTo(cx, y(c.low));
+    ctx.stroke();
+
+    const top = Math.min(y(c.open), y(c.close));
+    const barH = Math.max(2, Math.abs(y(c.close) - y(c.open)));
+    ctx.fillStyle = tone;
+    ctx.fillRect(cx - bodyW / 2, top, bodyW, barH);
+  });
+
+  const ma5 = computeMa(candles.map(c => c.close), 5);
+  ctx.beginPath();
+  let started = false;
+  ma5.forEach((val, idx) => {
+    if (val === null) return;
+    const cx = 4 + (idx + 0.5) * slotW;
+    const cy = y(val);
+    if (!started) { ctx.moveTo(cx, cy); started = true; }
+    else ctx.lineTo(cx, cy);
+  });
+  if (started) {
+    ctx.strokeStyle = '#ffd56b';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
 }
 
 // All chart points originate in the account's accepted trade stream.
@@ -645,22 +799,24 @@ function displayedQuote(account: Snapshot | undefined, symbol: SymbolId) {
   const sess = sessionsByMarket[m];
   const label = mode === 'live'
     ? source()
-    : mode === 'practice'
-      ? 'PRACTICE SIM'
-      : sess.session === 'regular'
-        ? 'REGULAR SESSION'
-        : sess.session === 'pre'
-          ? 'PRE-MARKET'
-          : sess.session === 'post'
-            ? 'AFTER-HOURS'
-            : '24H OVERNIGHT';
+    : mode === 'scenario'
+      ? 'HISTORICAL SCENARIO'
+      : mode === 'practice'
+        ? 'PRACTICE SIM'
+        : sess.session === 'regular'
+          ? 'REGULAR SESSION'
+          : sess.session === 'pre'
+            ? 'PRE-MARKET'
+            : sess.session === 'post'
+              ? 'AFTER-HOURS'
+              : '24H OVERNIGHT';
   return {...tick, time: mode === 'auto' && uq ? uq.marketTime : tick.time, history, change:changeFor(account,symbol), referenceOnly:false, marketDate:'', source: label};
 }
 
 function buildNpcStates(account: Snapshot | undefined, standings?: readonly CompetitorStanding[]): Record<NpcId, NpcState> {
   const ctx = {
     account,
-    mode: (mode === 'practice' ? 'auto' : mode) as 'auto' | 'holiday' | 'live',
+    mode: ((mode === 'practice' || mode === 'scenario') ? 'auto' : mode) as 'auto' | 'holiday' | 'live',
     session: activeSession().session,
     scene: activeScene,
   };
@@ -822,6 +978,7 @@ function handleRaidEvent(event: RaidEvent) {
     toast('💉 你被暴走散戶圍毆到 HP 歸零，趕快喝咖啡回血並拿槍反擊！');
     renderComedyHud(current());
   } else if (event.type === 'raid-cleared') {
+    shiftRaidsCleared += 1;
     renderComedyHud(current());
   }
 }
@@ -935,7 +1092,7 @@ function pnlClass(value: number): string {
 function buildHoldingsTable(account: Snapshot): HTMLElement {
   const table = node('div', '', 'holdings-table');
   const head = node('div', '', 'holdings-head');
-  for (const label of ['標的 / 股數', '成本價', '現價', '未實現損益', '報酬率']) {
+  for (const label of ['標的 / 股數', '成本均價', '現價', '未實現損益', '報酬率']) {
     head.append(node('span', label));
   }
   table.append(head);
@@ -950,13 +1107,14 @@ function buildHoldingsTable(account: Snapshot): HTMLElement {
     const row = node('div', '', 'holding-row');
     const main = node('div', '', 'holding-main');
     const labelName = isTwSymbol(symbol) ? `${displaySymbol(symbol)} ${companyName(symbol)}` : symbol;
+    const dirLabel = qty < 0 ? `空單 ${Math.abs(qty)} 股` : `${qty} 股`;
     main.append(
-      node('strong', labelName),
-      node('small', `${qty} 股 · 市值 ${money(hs?.marketValue)}`),
+      node('strong', labelName + (qty < 0 ? ' [放空]' : '')),
+      node('small', `${dirLabel} · 淨曝險 ${money(hs ? Math.abs(hs.marketValue) : undefined)}`),
     );
 
     const costCell = node('span', money(hs?.averageCost), 'holding-num');
-    costCell.dataset.label = '成本價';
+    costCell.dataset.label = '成本均價';
     const markCell = node('span', money(hs?.currentPrice), 'holding-num');
     markCell.dataset.label = '現價';
     const pnlCell = node('span', hs ? signed(hs.unrealizedPnl) : '—', `holding-num ${cls}`.trim());
@@ -971,14 +1129,57 @@ function buildHoldingsTable(account: Snapshot): HTMLElement {
 }
 
 function render() {
+  const now = Date.now();
   const account = current();
+  if (account && account.liquidatedCount > lastObservedLiqCount) {
+    lastObservedLiqCount = account.liquidatedCount;
+    shiftMarginCalls += 1;
+    panicAlarmUntil = now + 3500;
+    sfx.play('siren');
+    spawnFx('💀 MARGIN CALL！維持率低於 15% 遭斷頭強制平倉！！');
+    toast('💀 斷頭警報！融資／融券維持率低於 15%，部位已遭強制市價平倉！');
+  }
+
   const league = activeLeague();
-  const canStepRivals = (mode === 'auto' && activeSession().tradable) || mode === 'practice';
-  league.step(Date.now(), liveMarks, canStepRivals);
+  const canStepRivals = (mode === 'auto' && activeSession().tradable) || mode === 'practice' || (mode === 'scenario' && !scenarioRunner?.paused);
+  league.step(now, liveMarks, canStepRivals);
   const standings = league.standings(account, liveMarks);
   const raidBreach = league.checkNewRaidBreach(standings);
   if (raidBreach) {
     triggerRetailRaid(`${raidBreach.name} 績效跌至 ${percent(raidBreach.returnPercent)}（跌破 ${RAID_TRIGGER_RETURN_PCT}% 門檻）`);
+  }
+
+  const rank = getCareerRank(careerSave);
+  const badgeEl = document.getElementById('career-badge');
+  if (badgeEl) {
+    badgeEl.textContent = `Day ${careerSave.day} · Lv.${rank.level} · NT$${careerSave.walletTwd.toLocaleString()}`;
+  }
+
+  const activeDirector = mode === 'scenario' && scenarioRunner ? scenarioRunner.director : eventDirector;
+  const banner = activeDirector.getBanner(now);
+  const bannerEl = document.getElementById('event-banner');
+  if (bannerEl) {
+    bannerEl.hidden = !banner;
+    if (banner) {
+      bannerEl.className = 'event-banner ' + (banner.isWarning ? 'warning' : banner.event.tone);
+      bannerEl.innerHTML = banner.isWarning
+        ? `<small>📡 內線天線預警 · 3 秒後市場即將引爆！</small><strong>${banner.event.icon} 預警：${banner.event.title}</strong><span>準備調整多空與槓桿部位！</span>`
+        : `<small>${banner.event.tag}</small><strong>${banner.event.icon} ${banner.event.title}</strong><span>${banner.event.headline}</span>`;
+    }
+  }
+
+  const scenBar = document.getElementById('scenario-bar');
+  if (scenBar) {
+    scenBar.hidden = !(mode === 'scenario' && scenarioRunner);
+    if (mode === 'scenario' && scenarioRunner) {
+      const pct = Math.min(100, Math.round((scenarioRunner.stepIndex / scenarioRunner.scenario.totalSteps) * 100));
+      get('scenario-name').textContent = scenarioRunner.scenario.title;
+      get('scenario-progress').textContent = `${scenarioRunner.stepIndex}/${scenarioRunner.scenario.totalSteps} (${pct}%)`;
+      get('scen-pause').textContent = scenarioRunner.paused ? '▶ 繼續' : '⏸ 暫停';
+      scenBar.querySelectorAll<HTMLButtonElement>('.scen-spd').forEach(btn => {
+        btn.classList.toggle('chosen', Number(btn.dataset.spd) === scenarioRunner?.speed);
+      });
+    }
   }
 
   renderWatchRows();
@@ -1081,6 +1282,9 @@ dialog.addEventListener('click', event => { if (event.target === dialog) closePa
 get('close').onclick = closePanel;
 
 const headings: Record<Panel, [string, string]> = {
+  menu: ['HUAXI ST. TRADER','華西街操盤手 · 模式選擇'],
+  career: ['CAREER & SHOP','生涯戰績・升級商店・成就圖鑑'],
+  tutorial: ['ROOKIE BRIEFING','華西街新人 60 秒實戰導覽'],
   wall: ['MARKET MONITOR','美股行情巨幕'],
   terminal: ['ORDER TERMINAL','交易終端'],
   book: ['LEDGER','我的帳本'],
@@ -1093,6 +1297,268 @@ const headings: Record<Panel, [string, string]> = {
   news: ['BREAKING NEWS · LIVE','華西街財經台：哲哲震撼快訊'],
   pk: ['TRADER PK · SHIFT','華西街傳奇操盤 PK 戰績榜'],
 };
+
+function startScenario(scenarioId: ScenarioId, market: MarketMode = activeMarket) {
+  if (activeMarket !== market) switchMarket(market);
+  mode = 'scenario';
+  latestOrder = '';
+  pendingLiveId = '';
+  sendingUntil = 0;
+  requestedFinish = false;
+  summarySceneApplied = false;
+  lastSettlementOutcome = null;
+  lastObservedLiqCount = 0;
+  lastObservedSettled = false;
+  shiftRaidsCleared = 0;
+  shiftShortProfits = false;
+  shiftTacoSeen = 0;
+  shiftMarginCalls = 0;
+
+  const startCash = market === 'tw' ? 300_000 : 10_000;
+  const eng = new TradingEngine(startCash, engineOptionsFor(market));
+  autoEngines[market] = eng;
+  autoSeededByMarket[market] = true;
+  anchor[market].scenario = {};
+  rivalLeagues[market] = new RivalLeague(startCash, undefined, market);
+  for (const sym of rivalLeagues[market].getWatchedSymbols()) subscribedSymbols.add(sym);
+
+  const initialPrices: Record<string, number> = { ...liveMarks };
+  const preWarn = careerSave.upgrades.includes('insider_antenna') ? 3000 : 0;
+  scenarioRunner = new ScenarioRunner(scenarioId, market, initialPrices, preWarn);
+  lastScenarioStepAt = 0;
+
+  const now = Date.now();
+  eng.setMarket('open', now);
+  const seedSyms = new Set<string>([
+    ...activeCoreSymbols(),
+    ...activeBoardSymbols(),
+    ...rivalLeagues[market].getWatchedSymbols(),
+    stock,
+  ]);
+  for (const sym of seedSyms) {
+    if (sym.startsWith('^')) continue;
+    const px = initialPrices[sym] ?? activeInstrument(sym)?.price;
+    if (!px || !Number.isFinite(px) || px <= 0) continue;
+    liveMarks[sym] = px;
+    anchor[market].scenario[sym] = px;
+    eng.tick({ symbol: sym, price: px, time: now }, now);
+  }
+  rivalLeagues[market].syncInitialMarks(liveMarks);
+  boardNeedsPaint = true;
+  closePanel();
+  sfx.play('bell');
+  toast(`🎬 歷史劇本啟動：【${scenarioRunner.scenario.title}】！善用 1x/2x/5x 速度與做空／融資操作吧！`);
+  render();
+}
+
+function renderMenu() {
+  const rank = getCareerRank(careerSave);
+  const goal = getDailyGoal(careerSave.day);
+  content.replaceChildren();
+
+  content.append(
+    node(
+      'div',
+      `Day ${careerSave.day}｜${rank.title}｜戰利品錢包：NT$${careerSave.walletTwd.toLocaleString()}｜${goal.title}（獎金 NT$${goal.rewardTwd.toLocaleString()}）`,
+      'goal-banner',
+    ),
+  );
+
+  content.append(node('div', 'REALTIME · 即時當下行情模式', 'menu-section-title'));
+  const rtGrid = node('div', '', 'menu-grid');
+  const rtTw = document.createElement('button');
+  rtTw.type = 'button'; rtTw.className = 'menu-card';
+  rtTw.innerHTML = '<strong>🇹🇼 台股當下即時模式 (TWD)</strong><small>2,352 檔上市上櫃／ETF 真實報價，紅漲綠跌，整張／零股／融資融券全支援（休市可切模擬盤）。</small>';
+  rtTw.onclick = () => { switchMarket('tw'); switchMode('auto'); };
+
+  const rtUs = document.createElement('button');
+  rtUs.type = 'button'; rtUs.className = 'menu-card';
+  rtUs.innerHTML = '<strong>🇺🇸 美股當下即時模式 (USD)</strong><small>市值前 3,000＋10 大 ETF，24/5 美東盤前／盤中／盤後／夜盤真實報價，跟巴菲特＆清流君即時 PK。</small>';
+  rtUs.onclick = () => { switchMarket('us'); switchMode('auto'); };
+
+  const pracTw = document.createElement('button');
+  pracTw.type = 'button'; pracTw.className = 'menu-card';
+  pracTw.innerHTML = '<strong>🎮 台股 24H 模擬練習盤</strong><small>半夜或週末隨時暢玩！自由觸發川普 TACO、川普開戰、馬斯克發推等突發黑天鵝事件。</small>';
+  pracTw.onclick = () => { switchMarket('tw'); switchMode('practice'); };
+
+  const pracUs = document.createElement('button');
+  pracUs.type = 'button'; pracUs.className = 'menu-card';
+  pracUs.innerHTML = '<strong>🎮 美股 24H 模擬練習盤</strong><small>不用等開盤！以最新真實收盤為起點進行即時波動與高槓桿多空對決。</small>';
+  pracUs.onclick = () => { switchMarket('us'); switchMode('practice'); };
+
+  rtGrid.append(rtTw, rtUs, pracTw, pracUs);
+  content.append(rtGrid);
+
+  content.append(node('div', 'SCENARIO · 歷史行情劇本模式（含川普 TACO・戰爭・馬斯克發推）', 'menu-section-title'));
+  const scenGrid = node('div', '', 'menu-grid');
+  for (const scen of HISTORICAL_SCENARIOS) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'menu-card';
+    card.innerHTML = `<strong>🎬 ${scen.title}</strong><small>${scen.era}｜${scen.subtitle}</small><small>${scen.description}</small>`;
+    card.onclick = () => startScenario(scen.id, activeMarket);
+    scenGrid.append(card);
+  }
+  const twBtnNote = document.createElement('button');
+  twBtnNote.type = 'button'; twBtnNote.className = 'menu-card';
+  twBtnNote.innerHTML = '<strong>🇹🇼 直接用台股跑「川普 TACO 關稅戰」</strong><small>NT$300,000 開局，親身體驗台積電＆0050 從 145% 關稅爆殺到 TACO 原地起飛！</small>';
+  twBtnNote.onclick = () => startScenario('ai_tariff2025', 'tw');
+  scenGrid.append(twBtnNote);
+  content.append(scenGrid);
+
+  const actions = node('div', '', 'dialog-actions');
+  actions.append(
+    action('📖 新手 60 秒導覽', () => { tutorialStep = 0; openPanel('tutorial'); }),
+    action('🏪 前往生涯商店', () => openPanel('career')),
+    action('直接進入大廳', closePanel, true),
+  );
+  content.append(actions);
+}
+
+function renderCareer() {
+  const rank = getCareerRank(careerSave);
+  const goal = getDailyGoal(careerSave.day);
+  content.replaceChildren();
+
+  content.append(
+    node(
+      'div',
+      `第 ${careerSave.day} 班｜${rank.title}｜戰利品錢包：NT$${careerSave.walletTwd.toLocaleString()}｜生涯累計淨利：NT$${careerSave.totalNetProfitTwd.toLocaleString()}｜${goal.title}`,
+      'goal-banner',
+    ),
+  );
+
+  const tabs = node('div', '', 'chart-toggle');
+  const tabDefs: ['shop' | 'achievements' | 'history', string][] = [
+    ['shop', `🏪 升級商店 (${careerSave.upgrades.length}/${UPGRADE_CATALOG.length})`],
+    ['achievements', `🏅 成就圖鑑 (${careerSave.achievements.length}/${ACHIEVEMENT_CATALOG.length})`],
+    ['history', `📜 生涯紀錄 (${careerSave.history.length})`],
+  ];
+  for (const [id, label] of tabDefs) {
+    const b = action(label, () => { careerTab = id; renderCareer(); });
+    b.classList.toggle('chosen', careerTab === id);
+    tabs.append(b);
+  }
+  content.append(tabs);
+
+  if (careerTab === 'shop') {
+    const grid = node('div', '', 'shop-grid');
+    for (const item of UPGRADE_CATALOG) {
+      const owned = careerSave.upgrades.includes(item.id);
+      const card = node('div', '', `shop-card${owned ? ' owned' : ''}`);
+      card.append(
+        node('strong', `${item.icon} ${item.name}`),
+        node('p', item.effect),
+      );
+      const buyBtn = action(
+        owned ? '✅ 已擁有並生效中' : `購買（NT$${item.costTwd.toLocaleString()}）`,
+        () => {
+          const res = buyUpgrade(careerSave, item.id as UpgradeId);
+          if (!res.ok) {
+            sfx.play('panic');
+            toast(res.reason || '購買失敗');
+            return;
+          }
+          careerSave = res.save;
+          saveCareer(careerSave);
+          syncCareerBuffs();
+          sfx.play('pop');
+          toast(`🛒 已購入【${item.name}】並永久生效！`);
+          renderCareer();
+          render();
+        },
+        !owned && careerSave.walletTwd >= item.costTwd,
+      );
+      buyBtn.disabled = owned || careerSave.walletTwd < item.costTwd;
+      card.append(buyBtn);
+      grid.append(card);
+    }
+    content.append(grid);
+  } else if (careerTab === 'achievements') {
+    const grid = node('div', '', 'ach-grid');
+    for (const ach of ACHIEVEMENT_CATALOG) {
+      const unlocked = careerSave.achievements.includes(ach.id);
+      const card = node('div', '', `ach-card ${unlocked ? 'unlocked' : 'locked'}`);
+      card.append(
+        node('strong', `${unlocked ? ach.icon : '🔒'} ${ach.name}`),
+        node('p', ach.desc),
+      );
+      grid.append(card);
+    }
+    content.append(grid);
+  } else {
+    if (!careerSave.history.length) {
+      content.append(node('p', '尚未有結算紀錄，完成一輪「結束本輪」即可累積生涯戰績與獎金！', 'empty'));
+    } else {
+      for (const rec of careerSave.history) {
+        const row = node('div', '', 'book-row');
+        const left = node('div', `Day ${rec.day} · ${rec.modeLabel} (${rec.market === 'tw' ? '台股' : '美股'})`);
+        left.append(node('small', `${rec.date} · 贏巴菲特:${rec.beatBuffett ? '✔' : '✘'} · 贏清流君:${rec.beatQingliu ? '✔' : '✘'}`));
+        const right = node('span', `${rec.returnPct >= 0 ? '+' : ''}${rec.returnPct.toFixed(2)}%`, rec.pnlTwd >= 0 ? 'up' : 'down');
+        right.append(node('small', `NT$${rec.pnlTwd.toLocaleString()}`));
+        row.append(left, right);
+        content.append(row);
+      }
+    }
+  }
+
+  const actions = node('div', '', 'dialog-actions');
+  actions.append(
+    action('🗑️ 重置生涯存檔', () => {
+      careerSave = resetCareer();
+      syncCareerBuffs();
+      toast('已重置華西街生涯存檔為 Day 1');
+      renderCareer();
+      render();
+    }),
+    action('回模式選單', () => openPanel('menu')),
+    action('關閉', closePanel, true),
+  );
+  content.append(actions);
+}
+
+function renderTutorial() {
+  const steps = [
+    {
+      title: '1/4 · 歡迎來到台北信義 42F《華西街操盤手》',
+      body: '你可以隨時在頂部切換【🇺🇸 美股 USD】與【🇹🇼 台股 TWD（紅漲綠跌）】，還能選擇「當下即時報價」或「歷史劇本模式（川普 TACO 關稅戰・無限 QE・航海王）」！',
+    },
+    {
+      title: '2/4 · K 線看盤・限價停損・融資放空',
+      body: '按 E 開啟「交易終端」即可看 OHLC K 線圖與 MA5 均線，自由切換市價／限價／停損單與 1x 現股／2x 融資（商店可解鎖 5x）做多或放空；小心維持率跌破 15% 會遭斷頭強制平倉！',
+    },
+    {
+      title: '3/4 · 川普 TACO 突發事件 × 四人 PK 戰績榜',
+      body: '隨時留意上方突發新聞（川普加稅 → TACO 急拉、發動戰爭、馬斯克發推），按下 Shift 可隨時看你與巴逆逆、清流君、巴菲特的即時績效 PK！',
+    },
+    {
+      title: '4/4 · 績效跌破 -30% 散戶暴動 ＆ 生涯商店',
+      body: '場上任一位操盤手跌破 -30% 會引爆 6 名憤怒散戶衝進交易室！按 1 拿鎮暴手槍、按 2 拿西瓜刀對準左鍵／空白鍵制服他們！每班結算賺取戰利品去商店買天線預警與防暴裝甲！',
+    },
+  ];
+  const cur = steps[Math.min(steps.length - 1, Math.max(0, tutorialStep))]!;
+  content.replaceChildren();
+  const box = node('div', '', 'tutorial-box');
+  box.append(node('h3', cur.title), node('p', cur.body));
+  content.append(box);
+
+  const actions = node('div', '', 'dialog-actions');
+  if (tutorialStep > 0) {
+    actions.append(action('上一步', () => { tutorialStep -= 1; renderTutorial(); }));
+  }
+  if (tutorialStep < steps.length - 1) {
+    actions.append(action('下一步 →', () => { tutorialStep += 1; renderTutorial(); }, true));
+  } else {
+    actions.append(
+      action('完成導覽・開啟模式選單', () => {
+        careerSave = { ...careerSave, tutorialDone: true };
+        saveCareer(careerSave);
+        openPanel('menu');
+      }, true),
+    );
+  }
+  content.append(actions);
+}
 
 function action(label: string, fn:()=>void, primary=false) {
   const b = node('button',label,primary?'primary':'secondary') as HTMLButtonElement;
@@ -1273,6 +1739,9 @@ function openPanel(next: Panel) {
   get('dialog-eyebrow').textContent = eyebrowText;
   get('dialog-title').textContent = titleText;
   if (!dialog.open) dialog.showModal();
+  if (next === 'menu') renderMenu();
+  if (next === 'career') renderCareer();
+  if (next === 'tutorial') renderTutorial();
   if (next === 'terminal') setupTerminal();
   if (next === 'book' || next === 'summary') renderBook();
   if (next === 'fortune') renderFortune();
@@ -1407,9 +1876,9 @@ function triggerPanic() {
   let submitted = 0;
   for (const sym of held) {
     const qty = account.positions[sym] ?? 0;
-    if (qty <= 0) continue;
+    if (!qty) continue;
     ensureAutoSeededSymbol(sym);
-    const order = { id: crypto.randomUUID(), symbol: sym, side: 'sell' as const, quantity: qty };
+    const order = { id: crypto.randomUUID(), symbol: sym, side: (qty > 0 ? 'sell' : 'buy') as Side, quantity: Math.abs(qty) };
     if (mode === 'live' && activeMarket === 'us') {
       if (client.submit(order)) { pendingLiveId = order.id; submitted += 1; }
     } else {
@@ -1431,24 +1900,29 @@ function handleInteract(id: InteractId) {
       openPanel('terminal');
       return;
     case 'market-board': openPanel('wall'); return;
-    case 'woodfish':
-      stats.woodfishHits += 1;
+    case 'woodfish': {
+      const bonus = careerSave.upgrades.includes('gold_woodfish') ? 2 : 1;
+      stats.woodfishHits += bonus;
       sfx.play('woodfish');
       room?.triggerPropAnim('woodfish');
-      spawnFx(`🪵 功德 +1（累積 ${stats.woodfishHits}）· 主力手下留情`);
+      spawnFx(`🪵 功德 +${bonus}（累積 ${stats.woodfishHits}）· 主力手下留情`);
       render();
       return;
+    }
     case 'coffee':
     case 'espresso': {
       stats.coffees += 1;
       caffeineStacks += 1;
       stats.caffeineUntil = Date.now() + 22_000;
       sfx.play('coffee');
+      const healed = careerSave.upgrades.includes('espresso_pro') ? room?.healPlayer(100) : undefined;
       const prefix = id === 'espresso' ? '☕ 拍爆故障咖啡機！' : '☕ 一口悶掉濃縮！';
-      const msg = caffeineStacks >= 3
-        ? `${prefix}第 ${caffeineStacks} 杯咖啡因過量，手抖模式啟動！`
-        : `${prefix}移速提升中（連續第 ${caffeineStacks} 杯）`;
-      spawnFx(caffeineStacks >= 3 ? `⚡ 咖啡過量 x${caffeineStacks}（手抖中）` : `⚡ 咖啡因加速 x${caffeineStacks}`);
+      const msg = healed !== undefined
+        ? `${prefix}義式咖啡機發揮功效，護盾 HP 已回滿 (${healed})！`
+        : caffeineStacks >= 3
+          ? `${prefix}第 ${caffeineStacks} 杯咖啡因過量，手抖模式啟動！`
+          : `${prefix}移速提升中（連續第 ${caffeineStacks} 杯）`;
+      spawnFx(healed !== undefined ? '☕ 回血補滿 HP 100！' : caffeineStacks >= 3 ? `⚡ 咖啡過量 x${caffeineStacks}（手抖中）` : `⚡ 咖啡因加速 x${caffeineStacks}`);
       toast(msg);
       render();
       return;
@@ -1613,7 +2087,7 @@ function setupTerminal() {
   const searchPlaceholder = activeMarket === 'tw'
     ? '搜尋台股上市／上櫃／ETF（如 2330, 0050, 00713, 台積電）…'
     : '搜尋 3,000 檔美股或 10 大 ETF（如 AXP, BAC, VTI, MSTR）…';
-  content.innerHTML = `<div class="symbols" id="symbols"></div><div class="terminal-picker"><input type="search" id="term-search" placeholder="${searchPlaceholder}" autocomplete="off"></div><div class="terminal-results" id="term-results"></div><div class="instrument"><div><small id="instrument-name"></small><strong id="instrument-price"></strong></div><span id="instrument-meta"></span></div><canvas class="chart" id="chart" aria-label="本輪成交價走勢"></canvas><form id="order-form"><div class="sides" id="sides"></div><div class="unit-toggle" id="tw-unit-toggle" hidden><button type="button" data-unit="lot">整張 (1,000股)</button><button type="button" data-unit="odd">零股 (1股)</button></div><div class="order-grid"><label for="quantity"><span id="qty-label">委託股數</span><input type="number" id="quantity" min="1" step="1" value="1" required inputmode="numeric"></label><button type="submit" class="primary" id="submit-order"></button></div></form><div class="dialog-actions" id="closed-practice-wrap" hidden></div><p class="account-mini" id="account-mini"></p><p class="order-info" id="order-info" role="status"></p><div class="terminal-gags" id="terminal-gags"></div>`;
+  content.innerHTML = `<div class="symbols" id="symbols"></div><div class="terminal-picker"><input type="search" id="term-search" placeholder="${searchPlaceholder}" autocomplete="off"></div><div class="terminal-results" id="term-results"></div><div class="instrument"><div><small id="instrument-name"></small><strong id="instrument-price"></strong></div><span id="instrument-meta"></span></div><div class="chart-bar"><div class="chart-toggle" id="chart-toggle"><button type="button" data-chart="candles">🕯️ K線+MA5</button><button type="button" data-chart="line">📈 折線圖</button></div><div class="chart-toggle" id="lev-toggle"><button type="button" data-lev="1">1x現股</button><button type="button" data-lev="2">2x融資</button><button type="button" data-lev="5">5x槓桿</button></div></div><canvas class="chart" id="chart" aria-label="本輪成交價走勢"></canvas><form id="order-form"><div class="sides" id="sides"></div><div class="chart-bar"><div class="order-type-row" id="order-type-row"><button type="button" data-otype="market">市價單</button><button type="button" data-otype="limit">限價單</button><button type="button" data-otype="stop">停損單</button></div></div><div class="unit-toggle" id="tw-unit-toggle" hidden><button type="button" data-unit="lot">整張 (1,000股)</button><button type="button" data-unit="odd">零股 (1股)</button></div><div class="order-grid"><label for="quantity"><span id="qty-label">委託股數</span><input type="number" id="quantity" min="1" step="1" value="1" required inputmode="numeric"></label><label for="limit-price" id="limit-wrap" hidden><span>委託觸發價</span><input type="number" id="limit-price" min="0.01" step="0.01" inputmode="decimal"></label><button type="submit" class="primary" id="submit-order"></button></div></form><div class="pending-orders" id="pending-orders" hidden></div><div class="dialog-actions" id="closed-practice-wrap" hidden></div><p class="account-mini" id="account-mini"></p><p class="order-info" id="order-info" role="status"></p><div class="terminal-gags" id="terminal-gags"></div>`;
   const termSearch = get<HTMLInputElement>('term-search');
   termSearch.value = termQuery;
   termSearch.oninput = () => {
@@ -1622,12 +2096,47 @@ function setupTerminal() {
   };
   renderTerminalQuickRow();
   renderTerminalSearchResults();
+
+  get('chart-toggle').querySelectorAll<HTMLButtonElement>('button').forEach(btn => {
+    btn.onclick = () => {
+      chartKind = btn.dataset.chart === 'line' ? 'line' : 'candles';
+      renderTerminal();
+    };
+  });
+
+  get('lev-toggle').querySelectorAll<HTMLButtonElement>('button').forEach(btn => {
+    btn.onclick = () => {
+      const lev = Number(btn.dataset.lev) as 1 | 2 | 5;
+      if (lev > careerMaxAllowedLeverage()) {
+        toast('🔒 需要到「生涯商店」購買【高槓桿 5x 信用擴容執照】才能開啟 5x！');
+        return;
+      }
+      currentLeverage = lev;
+      syncCareerBuffs();
+      renderTerminal();
+    };
+  });
+
+  get('order-type-row').querySelectorAll<HTMLButtonElement>('button').forEach(btn => {
+    btn.onclick = () => {
+      const nextType = (btn.dataset.otype as OrderType) || 'market';
+      orderKind = nextType;
+      const limitInput = document.getElementById('limit-price') as HTMLInputElement | null;
+      const px = displayedQuote(current(), stock)?.price;
+      if (limitInput && !limitInput.value && px) {
+        limitInput.value = px.toFixed(2);
+      }
+      renderTerminal();
+    };
+  });
+
   const closedPracticeWrap = get('closed-practice-wrap');
   closedPracticeWrap.append(
     action('🎮 切換模擬練習盤（24H 可下單）', () => {
       switchMode('practice');
       openPanel('terminal');
     }, true),
+    action('🎬 開始「川普 TACO」歷史劇本', () => startScenario('ai_tariff2025', activeMarket)),
   );
   const resumeAuto = action('切回即時報價行情',()=>{
     switchMode('auto');
@@ -1636,7 +2145,8 @@ function setupTerminal() {
   resumeAuto.id='terminal-resume';
   content.append(resumeAuto);
   for (const value of ['buy','sell'] as const) {
-    const b = action(orderSide(value),()=>{ side=value; renderTerminal(); });
+    const label = value === 'buy' ? '買入（做多 / 回補）' : '賣出（平倉 / 放空）';
+    const b = action(label,()=>{ side=value; renderTerminal(); });
     b.type = 'button'; b.dataset.side=value; get('sides').append(b);
   }
   const unitToggle = get('tw-unit-toggle');
@@ -1659,25 +2169,46 @@ function setupTerminal() {
     const rawQty = get<HTMLInputElement>('quantity').valueAsNumber;
     if (!Number.isSafeInteger(rawQty) || rawQty < 1) { toast('請輸入正整數數量'); return; }
     const quantity = activeMarket === 'tw' && twOrderUnit === 'lot' ? rawQty * 1000 : rawQty;
-    const order = {id:crypto.randomUUID(),symbol:stock,side,quantity};
+    const limitVal = get<HTMLInputElement>('limit-price').valueAsNumber;
+    if (orderKind !== 'market' && (!Number.isFinite(limitVal) || limitVal <= 0)) {
+      toast('請輸入有效的限價或停損觸發價');
+      return;
+    }
+    const order = {
+      id: crypto.randomUUID(),
+      symbol: stock,
+      side,
+      quantity,
+      orderType: orderKind,
+      limitPrice: orderKind === 'market' ? undefined : limitVal,
+    };
     if (mode === 'live' && activeMarket === 'us') {
-      if (!client.submit(order)) { toast('無法送單，請確認行情連線'); return; }
+      if (!client.submit({ id: order.id, symbol: order.symbol, side: order.side, quantity: order.quantity })) {
+        toast('無法送單，請確認行情連線');
+        return;
+      }
       pendingLiveId = order.id;
     } else {
       activeEngine().submit(order);
-      scheduleAutoFillTick(stock);
+      if (orderKind === 'market') scheduleAutoFillTick(stock);
     }
-    latestOrder=order.id; sendingUntil=Date.now()+650;
-    render(); window.setTimeout(render,700);
+    latestOrder=order.id; sendingUntil=Date.now()+450;
+    render(); window.setTimeout(render,550);
   };
   renderTerminal();
 }
 
 function orderDescription(order: Order) {
   const shown = displaySymbol(order.symbol);
-  const label = orderSide(order.side)+' '+order.quantity+' 股 '+shown;
-  if (order.status === 'filled') return label+' 已成交 · '+money(order.fillPrice)+' / 股';
-  return label+' · '+(order.reason || orderNames[order.status]);
+  const typeTag = order.orderType === 'limit' ? '[限價]' : order.orderType === 'stop' ? '[停損]' : '';
+  const label = `${typeTag}${orderSide(order.side)} ${order.quantity} 股 ${shown}`;
+  if (order.status === 'filled') {
+    const costInfo = (order.fee || order.tax)
+      ? `（手續費 ${money(order.fee ?? 0)}${order.tax ? ' / 稅 ' + money(order.tax) : ''}）`
+      : '';
+    return label + ' 已成交 · ' + money(order.fillPrice) + ' / 股 ' + costInfo;
+  }
+  return label + ' · ' + (order.reason || orderNames[order.status]);
 }
 
 function renderTerminal() {
@@ -1685,11 +2216,26 @@ function renderTerminal() {
   const account=current(), quote=displayedQuote(account,stock), change=quote?.change;
   const reference=showingCloses();
   const sess = activeSession();
-  get('dialog-title').textContent = reference ? '休市收盤行情' : `${mode === 'practice' ? '模擬練習盤' : sess.label} · 交易終端`;
+  get('dialog-title').textContent = reference ? '休市收盤行情' : `${mode === 'scenario' ? '歷史劇本' : mode === 'practice' ? '模擬練習盤' : sess.label} · 交易終端`;
   get('dialog-eyebrow').textContent = reference ? 'CLOSING PRICES' : (activeMarket === 'tw' ? 'TW ORDER TERMINAL' : 'ORDER TERMINAL');
   get('order-form').hidden=reference;
   get('closed-practice-wrap').hidden = !reference;
-  get('terminal-resume').hidden = !((mode === 'holiday' || mode === 'practice') && sess.tradable);
+  get('terminal-resume').hidden = !((mode === 'holiday' || mode === 'practice' || mode === 'scenario') && sess.tradable);
+
+  document.getElementById('chart-toggle')?.querySelectorAll<HTMLButtonElement>('button').forEach(b => {
+    b.classList.toggle('chosen', b.dataset.chart === chartKind);
+  });
+  document.getElementById('lev-toggle')?.querySelectorAll<HTMLButtonElement>('button').forEach(b => {
+    const lev = Number(b.dataset.lev);
+    b.classList.toggle('chosen', lev === Math.min(currentLeverage, careerMaxAllowedLeverage()));
+    if (lev === 5) b.textContent = careerMaxAllowedLeverage() >= 5 ? '5x槓桿' : '🔒5x槓桿';
+  });
+  document.getElementById('order-type-row')?.querySelectorAll<HTMLButtonElement>('button').forEach(b => {
+    b.classList.toggle('chosen', b.dataset.otype === orderKind);
+  });
+  const limitWrap = document.getElementById('limit-wrap');
+  if (limitWrap) limitWrap.hidden = orderKind === 'market';
+
   const unitToggle = document.getElementById('tw-unit-toggle');
   if (unitToggle) {
     unitToggle.hidden = activeMarket !== 'tw';
@@ -1725,26 +2271,93 @@ function renderTerminal() {
     else if (change <= -9.8) meta.append(node('span', '跌停', 'limit-badge down-limit'));
   }
   const chart=get<HTMLCanvasElement>('chart');
-  chart.setAttribute('aria-label',reference?'近五筆正常時段收盤價走勢':(activeMarket === 'tw' ? '台股報價走勢' : '美股即時報價走勢'));
-  draw(chart,quote?.history??[],(change??0)>=0,true);
+  chart.setAttribute('aria-label',reference?'近五筆正常時段收盤價走勢':(chartKind === 'candles' ? 'K線與MA5均線走勢' : '即時價格折線圖'));
+  const rawTicks = account?.history[stock];
+  if (!reference && chartKind === 'candles' && rawTicks && rawTicks.length >= 4) {
+    drawCandles(chart, rawTicks, (change ?? 0) >= 0);
+  } else {
+    draw(chart,quote?.history??[],(change??0)>=0,true);
+  }
   if (reference) {
     const closes = activeCloses();
     const unitCur = activeMarket === 'tw' ? '新台幣／股' : '美元／股';
-    get('account-mini').textContent = `休市收盤模式 · 顯示收盤價（${unitCur}）｜或點上方按鈕切至模擬練習盤立即下單！`;
+    get('account-mini').textContent = `休市收盤模式 · 顯示收盤價（${unitCur}）｜可點上方按鈕體驗模擬盤或川普 TACO 歷史劇本！`;
     get('order-info').textContent = '走勢期間 '+closes[0]!.date+' 至 '+latestClose().date+`（${activeMarket === 'tw' ? '台北' : '美東'}）· 可搭大樓電梯去台北街頭玩！`;
     return;
   }
+
+  // Pending limit / stop orders list
+  const pendingWrap = document.getElementById('pending-orders');
+  if (pendingWrap) {
+    const pendingList = (account?.orders ?? []).filter(o => o.status === 'pending' && o.orderType !== 'market');
+    pendingWrap.hidden = pendingList.length === 0;
+    pendingWrap.replaceChildren();
+    for (const po of pendingList) {
+      const row = node('div', '', 'pending-row');
+      row.append(
+        node('span', `${po.orderType === 'limit' ? '限價' : '停損'}${orderSide(po.side)} ${displaySymbol(po.symbol)} ${po.quantity}股 @ ${money(po.limitPrice)}`),
+        action('撤單', () => {
+          activeEngine().cancelOrder(po.id);
+          renderTerminal();
+        }),
+      );
+      pendingWrap.append(row);
+    }
+  }
+
   const heldQty = account?.positions[stock] ?? 0;
-  const hs = account && heldQty > 0 ? holdingStats(account, stock, quote?.price) : undefined;
+  const hs = account && heldQty !== 0 ? holdingStats(account, stock, quote?.price) : undefined;
+  const dirNote = heldQty < 0 ? `空單 ${Math.abs(heldQty)} 股` : `持有 ${heldQty} 股`;
   const holdingSummary = hs
-    ? `持有 ${heldQty} 股 · 成本 ${money(hs.averageCost)} · 未實現 ${signed(hs.unrealizedPnl)} (${percent(hs.returnPercent)})`
-    : `持有 ${account?.positions[stock] ?? '—'} 股`;
-  get('account-mini').textContent = `${mode === 'practice' ? '模擬練習盤' : sess.label} · 可用 ${money(account?.cash)} · ${holdingSummary}`;
+    ? `${dirNote} · 成本 ${money(hs.averageCost)} · 未實現 ${signed(hs.unrealizedPnl)} (${percent(hs.returnPercent)})`
+    : `持有 ${account?.positions[stock] ?? 0} 股`;
+  const marginLabel = account && account.grossExposure > 0 && account.marginRatio < 900
+    ? ` · 維持率 ${account.marginRatio.toFixed(1)}%`
+    : '';
+  get('account-mini').textContent = `${mode === 'scenario' ? '歷史劇本' : mode === 'practice' ? '模擬練習盤' : sess.label} · 可用 ${money(account?.cash)} (${account?.maxLeverage ?? 1}x)${marginLabel} · ${holdingSummary}`;
   const block=tradeBlock(account), order=account?.orders.find(o=>o.id===latestOrder);
   const submit = get<HTMLButtonElement>('submit-order');
-  submit.textContent = '確認'+orderSide(side);
-  submit.disabled = !!block || !!pendingLiveId || order?.status==='pending' || Date.now()<sendingUntil;
-  get('order-info').textContent = block || (pendingLiveId ? '委託已送出，等待報價成交' : order ? orderDescription(order) : '市價單將以送出後的下一筆報價執行。');
+  submit.textContent = (orderKind === 'limit' ? '掛限價' : orderKind === 'stop' ? '掛停損' : '確認') + orderSide(side);
+  submit.disabled = !!block || !!pendingLiveId || (order?.status==='pending' && order?.orderType === 'market') || Date.now()<sendingUntil;
+  const opts = engineOptionsFor(activeMarket);
+  const feeDesc = `手續費 ${(opts.feeRate! * 100).toFixed(3)}%${activeMarket === 'tw' ? ` / 賣稅 ${(isEtfSymbol(stock) ? 0.1 : 0.3).toFixed(1)}%` : ''}`;
+  get('order-info').textContent = block || (pendingLiveId ? '委託已送出，等待報價成交' : order ? orderDescription(order) : `交易成本：${feeDesc} · 維持率 ≤ 15% 將觸發斷頭。`);
+}
+
+function finalizeShiftIfNeeded(account: Snapshot) {
+  if (!account.settled || lastObservedSettled) return;
+  lastObservedSettled = true;
+  const standings = activeLeague().standings(account, liveMarks);
+  const playerRow = standings.find(r => r.id === 'player');
+  const buffettRow = standings.find(r => r.id === 'buffett');
+  const qingliuRow = standings.find(r => r.id === 'qingliu');
+  const returnPct = playerRow?.returnPercent ?? (account.startingCash > 0 ? (account.pnl / account.startingCash) * 100 : 0);
+  const filledOrders = account.orders.filter(o => o.status === 'filled');
+
+  // Check if player had any profitable short fill or open profitable short
+  const hasShortTrade = filledOrders.some(o => o.side === 'sell' && o.reason !== '維持率不足，遭斷頭強制平倉')
+    && Object.values(account.positions).some(q => q < 0) || shiftShortProfits;
+  const modeDesc = mode === 'scenario' && scenarioRunner
+    ? scenarioRunner.scenario.title
+    : mode === 'practice' ? '模擬練習盤' : '即時行情盤';
+
+  const outcome = recordShiftSettlement(careerSave, {
+    market: activeMarket,
+    modeLabel: modeDesc,
+    pnl: account.pnl,
+    returnPct,
+    filledCount: filledOrders.length,
+    beatBuffett: Boolean(buffettRow && returnPct > buffettRow.returnPercent),
+    beatQingliu: Boolean(qingliuRow && returnPct > qingliuRow.returnPercent),
+    hadShortProfit: hasShortTrade && account.pnl > 0,
+    tacoSeenCount: shiftTacoSeen,
+    raidsClearedInShift: shiftRaidsCleared,
+    marginCallsInShift: shiftMarginCalls,
+    scenarioCompleted: Boolean(mode === 'scenario' && scenarioRunner?.finished),
+  });
+  careerSave = outcome.save;
+  lastSettlementOutcome = outcome;
+  saveCareer(careerSave);
 }
 
 function renderBook() {
@@ -1753,6 +2366,7 @@ function renderBook() {
   if (!account) { content.append(node('p','等待帳戶資料。','empty')); return; }
 
   if (panel === 'summary') {
+    finalizeShiftIfNeeded(account);
     const roast = evaluateShiftRoast(account, stats);
     if (!summarySceneApplied) {
       summarySceneApplied = true;
@@ -1771,17 +2385,29 @@ function renderBook() {
       node('p', roast.statsLine, 'roast-stats'),
     );
     content.append(card);
+
+    if (lastSettlementOutcome) {
+      const o = lastSettlementOutcome;
+      const achNames = o.newlyUnlocked.map(a => `${a.icon} ${a.name}`).join('、');
+      const goalMsg = `${o.goalTitle} → ${o.goalCompleted ? `✅ 達成！領取 KPI 獎金 NT$${o.bonusTwd.toLocaleString()}` : '未達標'}`;
+      const careerBox = node(
+        'div',
+        `🏆 生涯進度（已推進至 Day ${careerSave.day}）｜本輪轉換戰利品：NT$${Math.max(0, o.pnlTwd).toLocaleString()}｜${goalMsg}${achNames ? `｜🎉 新解鎖成就：${achNames}` : ''}`,
+        'goal-banner',
+      );
+      content.append(careerBox);
+    }
   }
 
-  content.append(node('p',marketInfo()+' · 淨值 '+money(account.equity)+' · 本輪損益 '+signed(account.pnl),'metadata'));
-  content.append(node('h3','持股','book-title'));
+  content.append(node('p',`${marketInfo()} · 淨值 ${money(account.equity)} · 損益 ${signed(account.pnl)} · 總手續費 ${money(account.totalFees)} / 稅 ${money(account.totalTax)}`,'metadata'));
+  content.append(node('h3','持倉部位','book-title'));
   const held = heldSymbols(account);
-  if (!held.length) content.append(node('p','目前沒有持股。','empty'));
+  if (!held.length) content.append(node('p','目前沒有持倉。','empty'));
   else content.append(buildHoldingsTable(account));
   content.append(node('h3','委託與成交紀錄','book-title'));
   if (!account.orders.length) content.append(node('p','本輪尚未送出委託。','empty'));
   for (const order of [...account.orders].reverse()) {
-    const row=node('div','','book-row'), left=node('div', displaySymbol(order.symbol)+' · '+orderSide(order.side)+' '+order.quantity+' 股');
+    const row=node('div','','book-row'), left=node('div', displaySymbol(order.symbol)+' · '+orderSide(order.side)+' '+order.quantity+' 股'+(order.forcedLiquidation ? ' [斷頭]' : ''));
     left.append(node('small',clock(order.fillTime??order.submittedAt)));
     const right=node('span',orderNames[order.status]); right.append(node('small',order.reason || money(order.fillPrice)));
     row.append(left,right); content.append(row);
@@ -1789,6 +2415,7 @@ function renderBook() {
   if (panel==='summary') {
     const buttons=node('div','','dialog-actions');
     buttons.append(
+      action('🏪 前往生涯商店升級', () => openPanel('career')),
       action('體驗結局現場', () => closePanel()),
       action('開始新的一輪', () => { restart(); closePanel(); }, true),
     );
@@ -1799,6 +2426,13 @@ function renderBook() {
 function restart() {
   latestOrder=''; pendingLiveId=''; sendingUntil=0;
   summarySceneApplied = false;
+  lastSettlementOutcome = null;
+  lastObservedLiqCount = 0;
+  lastObservedSettled = false;
+  shiftRaidsCleared = 0;
+  shiftShortProfits = false;
+  shiftTacoSeen = 0;
+  shiftMarginCalls = 0;
   stats = createComedyStats();
   caffeineStacks = 0;
   panicAlarmUntil = 0;
@@ -1808,17 +2442,21 @@ function restart() {
   equippedWeapon = 'none';
   raidReasonText = '';
   lastRaidEventText = '';
+  if (mode === 'scenario' && scenarioRunner) {
+    startScenario(scenarioRunner.scenario.id, activeMarket);
+    return;
+  }
   const startCash = activeMarket === 'tw' ? 300_000 : 10_000;
   rivalLeagues[activeMarket] = new RivalLeague(startCash, undefined, activeMarket);
   for (const sym of rivalLeagues[activeMarket].getWatchedSymbols()) subscribedSymbols.add(sym);
   if (mode !== 'live' || activeMarket !== 'us') {
-    autoEngines[activeMarket] = new TradingEngine(startCash);
+    autoEngines[activeMarket] = new TradingEngine(startCash, engineOptionsFor(activeMarket));
     autoSeededByMarket[activeMarket] = false;
     void pollQuotes();
   } else {
     anchor.us.live={}; liveAccount=undefined; client.newSession();
   }
-  room?.reset(); render();
+  room?.reset(); syncCareerBuffs(); render();
 }
 
 function showModes() {
@@ -1832,7 +2470,11 @@ function showModes() {
 
   const practiceButton=action('🎮 模擬練習盤（24H 隨時可下單 PK）',()=>switchMode('practice'));
   practiceButton.classList.add('mode-choice');
-  practiceButton.append(node('small',`不受${mLabel}收盤限制！以最新參考價產生即時跳動，隨時練習買賣與 4 人 PK 戰績榜。`));
+  practiceButton.append(node('small',`不受${mLabel}收盤限制！以最新參考價產生即時跳動，支援川普 TACO / 開戰 / 馬斯克推文突發事件。`));
+
+  const scenMenuButton=action('🎬 歷史行情劇本模式（川普 TACO・2020 熔斷・航海王）',()=>openPanel('menu'));
+  scenMenuButton.classList.add('mode-choice');
+  scenMenuButton.append(node('small','選擇經典歷史事件劇本，並支援 1x / 2x / 5x 加速播放與即時多空做空。'));
 
   const holidayButton=action('🏖️ 休市放假模式（收盤行情 ＋ 逛台北街頭）',()=>switchMode('holiday'));
   holidayButton.classList.add('mode-choice');
@@ -1850,7 +2492,7 @@ function showModes() {
       : liveStatus?.reason || '未設定商業授權專線（不影響一般真實即時報價）。';
   liveButton.append(node('small',detail));
 
-  content.append(autoButton,practiceButton,holidayButton,liveButton,node('p','即時報價來源為 Yahoo Finance（美股／台股上市上櫃）。','metadata'));
+  content.append(autoButton,practiceButton,scenMenuButton,holidayButton,liveButton,node('p','即時報價來源為 Yahoo Finance（美股／台股上市上櫃）。','metadata'));
 }
 
 async function refreshStatus() {
@@ -1895,6 +2537,10 @@ function switchMarket(next: MarketMode) {
   sessionsByMarket[next] = classifyForMarket(next, Date.now());
   rebuildHudTickers();
   toast(next === 'tw' ? '🇹🇼 已切換至【台股 TWD】紅漲綠跌交易大廳！（初始資金 NT$300,000）' : '🇺🇸 已切換回【美股 USD】交易大廳！');
+  if (mode === 'scenario' && scenarioRunner) {
+    startScenario(scenarioRunner.scenario.id, next);
+    return;
+  }
   void pollQuotes();
   render();
 }
@@ -1903,6 +2549,7 @@ function switchMode(next: Mode) {
   if (mode!==next) {
     mode=next; latestOrder=''; pendingLiveId=''; sendingUntil=0; requestedFinish=false;
     summarySceneApplied = false;
+    if (next !== 'scenario') scenarioRunner = null;
     if (next !== 'holiday' && activeScene === 'taipei') activeScene = 'floor';
     if (next==='live' && activeMarket === 'us') client.connect();
     else {
@@ -1962,6 +2609,37 @@ get('watch-tabs').querySelectorAll<HTMLButtonElement>('button').forEach(btn => {
 
 get('hud-pk').onclick=()=>openPanel('pk');
 get('btn-pk').onclick=()=>openPanel('pk');
+get('btn-menu').onclick=()=>openPanel('menu');
+get('btn-career').onclick=()=>openPanel('career');
+
+function triggerManualBreakingEvent() {
+  const now = Date.now();
+  const dir = mode === 'scenario' && scenarioRunner ? scenarioRunner.director : eventDirector;
+  const banner = dir.triggerRandom(now, activeMarket);
+  if (banner.isWarning) {
+    sfx.play('talk');
+    toast(`📡 內線預警：3 秒後將發生【${banner.event.title}】！`);
+  } else {
+    announceMarketEvent(banner.event);
+  }
+  render();
+}
+
+get('btn-event').onclick = triggerManualBreakingEvent;
+get('scen-event').onclick = triggerManualBreakingEvent;
+get('scen-pause').onclick = () => {
+  if (!scenarioRunner) return;
+  scenarioRunner.paused = !scenarioRunner.paused;
+  render();
+};
+get('scenario-bar').querySelectorAll<HTMLButtonElement>('.scen-spd').forEach(btn => {
+  btn.onclick = () => {
+    if (!scenarioRunner) return;
+    const spd = Number(btn.dataset.spd);
+    scenarioRunner.speed = spd === 5 ? 5 : spd === 2 ? 2 : 1;
+    render();
+  };
+});
 get('btn-wpn-pistol').onclick=()=>equipWeapon('pistol', true);
 get('btn-wpn-knife').onclick=()=>equipWeapon('knife', true);
 get('btn-wpn-fire').onclick=()=>performAttack();
@@ -2048,7 +2726,9 @@ try {
   });
 } catch (error) { get('fallback').hidden=false; console.error('3D room unavailable',error); }
 
+syncCareerBuffs();
 render();
+openPanel('menu');
 void pollQuotes();
 window.setInterval(() => { void pollQuotes(); }, 3500);
 window.setInterval(() => {
@@ -2059,33 +2739,123 @@ window.setInterval(() => {
 }, 16000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void pollQuotes(); });
 
+function runScenarioTick(now: number) {
+  if (mode !== 'scenario' || !scenarioRunner || scenarioRunner.paused) return;
+  const engine = activeEngine();
+  if (engine.snapshot().settled) return;
+
+  const stepIntervalMs = scenarioRunner.speed === 5 ? 450 : scenarioRunner.speed === 2 ? 950 : 1850;
+  if (now - lastScenarioStepAt < stepIntervalMs) return;
+  lastScenarioStepAt = now;
+
+  const syms = Array.from(new Set<string>([
+    ...activeCoreSymbols(),
+    ...activeBoardSymbols(),
+    stock,
+    ...heldSymbols(engine.snapshot()),
+    ...activeLeague().getWatchedSymbols(),
+  ])).filter(s => !s.startsWith('^'));
+
+  const res = scenarioRunner.step(now, syms);
+  get('scenario-date').textContent = res.dateLabel;
+  if (res.firedEvent) {
+    announceMarketEvent(res.firedEvent);
+  }
+
+  const tickTime = Math.max(now, lastAutoTickTimeByMarket[activeMarket] + 1);
+  lastAutoTickTimeByMarket[activeMarket] = tickTime;
+  engine.setMarket('open', tickTime);
+  const feed = boardFeedByMarket[activeMarket];
+
+  for (const sym of syms) {
+    const px = res.prices[sym];
+    if (!px || !Number.isFinite(px) || px <= 0) continue;
+    const base = anchor[activeMarket].scenario[sym] ?? px;
+    liveMarks[sym] = px;
+    engine.tick({ symbol: sym, price: px, time: tickTime }, tickTime);
+    if (activeBoardSymbols().includes(sym)) {
+      feed[sym] = {
+        price: px,
+        regularClose: base,
+        referenceClose: base,
+        changePercent: base > 0 ? ((px / base) - 1) * 100 : 0,
+        marketTime: now,
+        series: [],
+      };
+    }
+  }
+  boardRowsByMarket[activeMarket] = activeMarket === 'tw' ? twMarketRows(feed) : marketRows(feed);
+  boardNeedsPaint = true;
+  if (panel === 'wall') renderWall();
+
+  if (res.finished && !engine.snapshot().settled) {
+    engine.settle(tickTime);
+    sfx.play('bell');
+    toast(`🏁 歷史劇本【${scenarioRunner.scenario.title}】播放完畢！查看本輪戰績與生涯獎勵！`);
+    openPanel('summary');
+  }
+}
+
 window.setInterval(()=>{
   const now = Date.now();
   const nextSession = classifyForMarket(activeMarket, now);
   const changed = nextSession.session !== sessionsByMarket[activeMarket].session;
   sessionsByMarket[activeMarket] = nextSession;
   const engine = activeEngine();
-  if (mode === 'practice') {
-    if (!engine.snapshot().settled) {
+  const firedMainEvent = eventDirector.step(now);
+  if (firedMainEvent) announceMarketEvent(firedMainEvent);
+
+  if (mode === 'scenario') {
+    if (scenarioRunner) {
+      const scenEv = scenarioRunner.director.step(now);
+      if (scenEv) announceMarketEvent(scenEv);
+    }
+    runScenarioTick(now);
+  } else if (mode === 'practice') {
+    if (!engine.snapshot().settled && now - lastAutoTickTimeByMarket[activeMarket] >= 950) {
+      if (lastRandomEventAt === 0) lastRandomEventAt = now;
+      if (now - lastRandomEventAt >= 26_000) {
+        lastRandomEventAt = now;
+        const b = eventDirector.triggerRandom(now, activeMarket);
+        if (b.isWarning) toast(`📡 內線預警：3 秒後將發生【${b.event.title}】！`);
+        else announceMarketEvent(b.event);
+      }
+
       const tickTime = Math.max(now, lastAutoTickTimeByMarket[activeMarket] + 1);
       lastAutoTickTimeByMarket[activeMarket] = tickTime;
       engine.setMarket('open', tickTime);
       const syms = new Set<SymbolId>([
         ...activeCoreSymbols(),
+        ...activeBoardSymbols(),
         stock,
         ...heldSymbols(engine.snapshot()),
         ...activeLeague().getWatchedSymbols(),
       ]);
+      const feed = boardFeedByMarket[activeMarket];
       for (const sym of syms) {
         if (sym.startsWith('^')) continue;
         const inst = isTwSymbol(sym) ? getTwInstrument(sym) : getInstrument(sym);
         const cur = liveMarks[sym] ?? inst?.price;
         if (!cur || !Number.isFinite(cur) || cur <= 0) continue;
-        const nextPx = Math.max(1, Math.round(cur * (1 + (Math.random() - 0.498) * 0.004) * 100) / 100);
+        const eventDrift = eventDirector.getStepDrift(sym, now, 1) + (firedMainEvent ? getEventImpactPct(firedMainEvent, sym) * 0.45 : 0);
+        const nextPx = Math.max(1, Math.round(cur * (1 + (Math.random() - 0.498) * 0.004 + eventDrift) * 100) / 100);
         liveMarks[sym] = nextPx;
         anchor[activeMarket].practice[sym] ??= cur;
+        const base = anchor[activeMarket].practice[sym]!;
         engine.tick({ symbol: sym, price: nextPx, time: tickTime }, tickTime);
+        if (activeBoardSymbols().includes(sym)) {
+          feed[sym] = {
+            price: nextPx,
+            regularClose: base,
+            referenceClose: base,
+            changePercent: base > 0 ? ((nextPx / base) - 1) * 100 : 0,
+            marketTime: now,
+            series: [],
+          };
+        }
       }
+      boardRowsByMarket[activeMarket] = activeMarket === 'tw' ? twMarketRows(feed) : marketRows(feed);
+      boardNeedsPaint = true;
     }
   } else if (mode === 'auto') {
     if (!nextSession.tradable) {
@@ -2113,5 +2883,5 @@ window.setInterval(()=>{
     }
   }
   render();
-},1000);
+}, 450);
 window.addEventListener('resize',render);

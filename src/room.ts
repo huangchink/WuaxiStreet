@@ -813,6 +813,8 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   let lastAttackAt = 0;
   let raidActive = false;
   let playerHp = 100;
+  let combatDamageMult = 1;
+  let combatDamageTakenMult = 1;
 
   const keys = new Set<string>();
   const controller = new AbortController();
@@ -1085,7 +1087,8 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
           raider.rig.root.position.z = nz;
         } else if (nowMs >= raider.nextHitAt) {
           raider.nextHitAt = nowMs + 1450;
-          playerHp = Math.max(0, playerHp - 8);
+          const hitDmg = Math.max(1, Math.round(8 * combatDamageTakenMult));
+          playerHp = Math.max(0, playerHp - hitDmg);
           if (playerHp <= 0) {
             playerHp = 100;
             handlers.onRaidEvent?.({ type: 'player-revived' });
@@ -1388,12 +1391,13 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
         }
         if (bestIdx >= 0) {
           const hitRaider = world.raiders[bestIdx]!;
-          hitRaider.hp = Math.max(0, hitRaider.hp - bestDmg);
+          const scaledDmg = Math.round(bestDmg * combatDamageMult);
+          hitRaider.hp = Math.max(0, hitRaider.hp - scaledDmg);
           const kb = Math.max(0.2, Math.hypot(hitRaider.rig.root.position.x - cx, hitRaider.rig.root.position.z - cz));
           hitRaider.rig.root.position.x = Math.max(-10.4, Math.min(10.4, hitRaider.rig.root.position.x + ((hitRaider.rig.root.position.x - cx) / kb) * 0.48));
           hitRaider.rig.root.position.z = Math.max(-4.0, Math.min(11.3, hitRaider.rig.root.position.z + ((hitRaider.rig.root.position.z - cz) / kb) * 0.48));
           hitAny = true;
-          totalDamage = bestDmg;
+          totalDamage = scaledDmg;
           targetName = hitRaider.name;
           if (hitRaider.hp <= 0) {
             hitRaider.state = 'subdued';
@@ -1416,7 +1420,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
           if (dist > 3.35) continue;
           const dot = dist > 0.01 ? (dx / dist) * fx + (dz / dist) * fz : 1;
           if (dot < 0.42 && dist > 1.5) continue;
-          const dmg = 55;
+          const dmg = Math.round(55 * combatDamageMult);
           r.hp = Math.max(0, r.hp - dmg);
           const pushX = dist > 0.01 ? dx / dist : fx;
           const pushZ = dist > 0.01 ? dz / dist : fz;
@@ -1462,6 +1466,15 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
         total: world.raiders.length,
         playerHp,
       };
+    },
+    setCombatBonuses(bonuses: { damageMult?: number; damageTakenMult?: number }) {
+      if (bonuses.damageMult !== undefined) combatDamageMult = Math.max(0.5, bonuses.damageMult);
+      if (bonuses.damageTakenMult !== undefined) combatDamageTakenMult = Math.max(0.1, bonuses.damageTakenMult);
+    },
+    healPlayer(amount = 100) {
+      playerHp = Math.min(100, Math.max(0, playerHp + Math.max(0, amount)));
+      dirty = true;
+      return playerHp;
     },
     setScene(nextScene: SceneId) {
       if (nextScene !== currentScene) applySceneSpawn(nextScene);
