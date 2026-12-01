@@ -177,7 +177,8 @@ export class RivalLeague {
   private baniniLastChurnAt = 0
   private baniniNote: string
   private baniniForcedCrash = false
-  private needsLiveAnchor: boolean
+  private readonly anchoredSymbols = new Set<string>()
+  private readonly knownLiveMarks: Record<string, number> = {}
   private readonly breachedIds = new Set<CompetitorId>()
 
   constructor(
@@ -187,7 +188,14 @@ export class RivalLeague {
   ) {
     this.market = market
     this.startingCash = startingCash
-    this.needsLiveAnchor = !initialMarks
+    if (initialMarks) {
+      for (const [symbol, px] of Object.entries(initialMarks)) {
+        if (!symbol.startsWith('^') && Number.isFinite(px) && px > 0) {
+          this.knownLiveMarks[symbol] = px
+          this.anchoredSymbols.add(symbol)
+        }
+      }
+    }
     if (market === 'tw') {
       this.buffettWeights = pickRandomTwValueWeights(Math.random, 10)
       this.qingliuWeights = TW_QINGLIU_WEIGHTS
@@ -246,18 +254,63 @@ export class RivalLeague {
     return this.buffettWeights
   }
 
-  /** Re-anchors rival cost basis once the first real upstream quotes land so everyone starts fairly at ~0%. */
+  /**
+   * Re-anchors each rival's opening cost basis using ONLY real upstream quotes as they arrive
+   * so static catalog snapshots from prior days never create fake P&L at round start.
+   */
+  syncUpstreamQuotes(upstreamPrices: Record<string, number>): void {
+    const buffettSymbols = new Set(this.buffettWeights.map(w => w.symbol))
+    const qingliuSymbols = new Set(this.qingliuWeights.map(w => w.symbol))
+    const baniniSymbols = new Set(this.baniniActiveSymbols)
+
+    let anchorBuffett = false
+    let anchorQingliu = false
+    let anchorBanini = false
+
+    for (const [symbol, px] of Object.entries(upstreamPrices)) {
+      if (symbol.startsWith('^') || !Number.isFinite(px) || px <= 0) continue
+      this.knownLiveMarks[symbol] = px
+      if (!this.anchoredSymbols.has(symbol)) {
+        this.anchoredSymbols.add(symbol)
+        if (buffettSymbols.has(symbol)) anchorBuffett = true
+        if (qingliuSymbols.has(symbol)) anchorQingliu = true
+        if (baniniSymbols.has(symbol)) anchorBanini = true
+      }
+    }
+
+    if (anchorBuffett) {
+      const buffettTopUp = this.market === 'tw'
+        ? this.buffettWeights.map(w => w.symbol)
+        : ['KO', 'BAC', 'KHC', 'OXY', 'DVA', 'AAPL']
+      this.buffett = allocatePortfolio(this.startingCash, this.buffettWeights, this.knownLiveMarks, buffettTopUp)
+    }
+    if (anchorQingliu) {
+      const qingliuTopUp = this.market === 'tw'
+        ? ['00713.TW', '0050.TW']
+        : ['VEA', 'BND', 'VTI']
+      this.qingliu = allocatePortfolio(this.startingCash, this.qingliuWeights, this.knownLiveMarks, qingliuTopUp)
+    }
+    if (anchorBanini && this.baniniChurnCount === 0 && !this.baniniForcedCrash) {
+      const baniniWeights: StockWeight[] = this.baniniActiveSymbols.map((symbol, idx) => ({
+        symbol,
+        weight: idx < 3 ? 0.31 : 0.01,
+      }))
+      this.banini = allocatePortfolio(
+        this.startingCash,
+        baniniWeights,
+        this.knownLiveMarks,
+        this.baniniActiveSymbols.slice(0, 3),
+      )
+    }
+  }
+
+  /** Backward-compatible alias for upstream quote anchoring. */
   syncInitialMarks(marks: Record<string, number>): void {
-    if (!this.needsLiveAnchor) return
-    const keySymbols = this.market === 'tw' ? ['2330.TW', '0050.TW', '00713.TW'] : ['AAPL', 'VOO', 'GME']
-    if (!keySymbols.some(s => Number.isFinite(marks[s]) && marks[s]! > 0)) return
-    this.needsLiveAnchor = false
-    this.initPortfolios(marks)
+    this.syncUpstreamQuotes(marks)
   }
 
   /** Advances Ba-Ni-Ni's meme-stock FOMO churning when markets are tradable. */
   step(nowMs: number, marks: Record<string, number>, tradable: boolean): void {
-    this.syncInitialMarks(marks)
     if (!tradable) return
     if (this.baniniLastChurnAt === 0) {
       this.baniniLastChurnAt = nowMs
@@ -325,8 +378,6 @@ export class RivalLeague {
   }
 
   standings(playerAccount: Snapshot | undefined, marks: Record<string, number>): CompetitorStanding[] {
-    this.syncInitialMarks(marks)
-
     const bEval = this.evaluateHoldOnly(this.buffett, marks, 1, 0)
     const qEval = this.evaluateHoldOnly(this.qingliu, marks, 1, 0)
     const nEval = this.evaluateHoldOnly(

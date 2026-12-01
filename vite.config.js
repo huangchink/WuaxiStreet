@@ -40,6 +40,12 @@ function quotesApiPlugin() {
 export default defineConfig({
   base: './',
   plugins: [quotesApiPlugin()],
+  server: {
+    allowedHosts: true,
+  },
+  preview: {
+    allowedHosts: true,
+  },
   build: {
     emptyOutDir: false,
     rollupOptions: {

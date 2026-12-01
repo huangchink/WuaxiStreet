@@ -418,6 +418,18 @@ function selectStock(symbol: SymbolId, openTerm = false) {
   else render();
 }
 
+function extractUpstreamPrices(targetMarket: MarketMode): Record<string, number> {
+  const out: Record<string, number> = {};
+  const upstream = latestUpstreamQuotesByMarket[targetMarket];
+  if (!upstream) return out;
+  for (const [sym, q] of Object.entries(upstream)) {
+    if (!sym.startsWith('^') && q && Number.isFinite(q.price) && q.price > 0) {
+      out[sym] = q.price;
+    }
+  }
+  return out;
+}
+
 function applyAutoQuotes(data: QuotesResponse, targetMarket: MarketMode) {
   const now = Date.now();
   if (data.session) sessionsByMarket[targetMarket] = data.session;
@@ -448,7 +460,7 @@ function applyAutoQuotes(data: QuotesResponse, targetMarket: MarketMode) {
       liveMarks[sym] = q.price;
     }
   }
-  rivalLeagues[targetMarket].syncInitialMarks(liveMarks);
+  rivalLeagues[targetMarket].syncUpstreamQuotes(extractUpstreamPrices(targetMarket));
   lastQuotesSuccessAtByMarket[targetMarket] = now;
   autoQuotesSourceByMarket[targetMarket] = data.source || (targetMarket === 'tw' ? '即時台股報價' : '即時美股報價');
 
@@ -2823,6 +2835,7 @@ function restart() {
   }
   const startCash = activeMarket === 'tw' ? 300_000 : 10_000;
   rivalLeagues[activeMarket] = new RivalLeague(startCash, undefined, activeMarket);
+  rivalLeagues[activeMarket].syncUpstreamQuotes(extractUpstreamPrices(activeMarket));
   for (const sym of rivalLeagues[activeMarket].getWatchedSymbols()) subscribedSymbols.add(sym);
   if (mode !== 'live' || activeMarket !== 'us') {
     autoEngines[activeMarket] = new TradingEngine(startCash, engineOptionsFor(activeMarket));

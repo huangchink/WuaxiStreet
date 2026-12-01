@@ -136,3 +136,40 @@ test('三大 PK 對手（巴逆逆 / 清流君 / 巴菲特）持倉、排名與 
   assert.equal(twLeague.getBuffettWeights().length, 10)
   assert.equal(twLeague.getBaniniActiveSymbols().length, 10)
 })
+
+test('RivalLeague 第 0 幀靜態名錄不會誤鎖定前天成本，真實即時報價抵達後從 0.00% 起算', () => {
+  const league = new RivalLeague(10_000, undefined, 'us')
+  const engine = new TradingEngine(10_000)
+
+  // Frame 0: static catalog fallback marks exist before live quotes arrive
+  const staleCatalogMarks: Record<string, number> = {
+    AAPL: 358.54, AXP: 317, KO: 97, BAC: 49, CVX: 212, OXY: 56, MCO: 483, CB: 276, KHC: 25, DVA: 165,
+    VTI: 363, VOO: 677, VEA: 54, QQQ: 664, BND: 73,
+    GME: 25, MSTR: 250, SMCI: 40, AMC: 5, MARA: 20, RIOT: 10, IONQ: 30, SOUN: 10, PLTR: 80, RKLB: 24.6,
+  }
+  league.step(1000, staleCatalogMarks, true)
+  league.standings(engine.snapshot(), staleCatalogMarks)
+
+  // Real Yahoo Finance today quotes arrive ~300ms later, shifted significantly from 2-day-old catalog prices
+  const realTodayQuotes: Record<string, number> = {
+    AAPL: 340, AXP: 330, KO: 90, BAC: 52, CVX: 200, OXY: 60, MCO: 500, CB: 260, KHC: 28, DVA: 155,
+    VTI: 345, VOO: 640, VEA: 58, QQQ: 630, BND: 75,
+    GME: 22, MSTR: 280, SMCI: 35, AMC: 4.5, MARA: 23, RIOT: 12, IONQ: 28, SOUN: 11, PLTR: 90, RKLB: 26,
+  }
+  league.syncUpstreamQuotes(realTodayQuotes)
+  const atOpen = league.standings(engine.snapshot(), realTodayQuotes)
+
+  for (const id of ['buffett', 'qingliu', 'banini'] as const) {
+    const row = atOpen.find(r => r.id === id)!
+    assert.equal(row.equity, 10_000, `${id} should start cleanly at $10,000 when live quotes arrive`)
+    assert.equal(row.returnPercent, 0, `${id} returnPercent should start at 0.00%`)
+  }
+
+  // Subsequent intraday move of +10% across all stocks moves Buffett and Qingliu by +10% (not measured vs stale catalog)
+  const movedQuotes = Object.fromEntries(Object.entries(realTodayQuotes).map(([k, v]) => [k, Math.round(v * 1.1 * 100) / 100]))
+  const afterMove = league.standings(engine.snapshot(), movedQuotes)
+  const qAfter = afterMove.find(r => r.id === 'qingliu')!
+  const bAfter = afterMove.find(r => r.id === 'buffett')!
+  assert.ok(qAfter.returnPercent > 9 && qAfter.returnPercent < 11, `Expected Qingliu ~+10%, got ${qAfter.returnPercent}%`)
+  assert.ok(bAfter.returnPercent > 9 && bAfter.returnPercent < 11, `Expected Buffett ~+10%, got ${bAfter.returnPercent}%`)
+})
