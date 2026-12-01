@@ -98,6 +98,7 @@ export interface DynamicWorldHandles {
   banini: NpcRig;
   qingliu: NpcRig;
   buffett: NpcRig;
+  erDoctor: NpcRig;
   raiders: RaiderRig[];
   senpai: NpcRig;
   silentSenpai: NpcRig;
@@ -565,9 +566,10 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     taipei: new THREE.Group(),
     yacht: new THREE.Group(),
     park: new THREE.Group(),
+    er: new THREE.Group(),
   };
   groups.floor.name = 'scene-floor';
-  for (const id of ['floor', 'rooftop', 'taipei', 'yacht', 'park'] as const) {
+  for (const id of ['floor', 'rooftop', 'taipei', 'yacht', 'park', 'er'] as const) {
     groups[id].visible = id === 'floor';
     scene.add(groups[id]);
   }
@@ -1850,6 +1852,268 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
   });
 
   // =========================================================================
+  // 6. XINYI EMERGENCY ROOM (台北信義區急診室 1F)
+  // =========================================================================
+  const er = groups.er;
+  er.name = 'scene-er';
+
+  const erTileLight = kit.material(0xe7f0ef, 0.55);
+  const erTileAlt = kit.material(0xd6e6e4, 0.58);
+  const erWallWhite = kit.material(0xf2f6f7, 0.78);
+  const erDadoTeal = kit.material(0x5fa9a0, 0.65);
+  const erSteel = kit.material(0xb8c4ca, 0.32, 0.65);
+  const erRedCross = kit.unlit(0xe54848);
+  const erCurtainMat = kit.material(0x88cbbf, 0.85);
+
+  // Clinical lighting
+  const erHemi = new THREE.HemisphereLight(0xf4fbff, 0xbfd4d2, 0.95);
+  er.add(erHemi);
+  const erMainLight = new THREE.PointLight(0xf7fcff, 18, 16, 1.6);
+  erMainLight.position.set(0, 3.2, -0.4);
+  er.add(erMainLight);
+
+  // Floor base + checkered clinical tiles
+  kit.box(0, -0.1, 0, 11.6, 0.2, 9.8, erTileAlt, 0, 0, 0, er);
+  for (let ix = -5; ix <= 4; ix++) {
+    for (let iz = -4; iz <= 3; iz++) {
+      const tileMat = (ix + iz) % 2 === 0 ? erTileLight : erTileAlt;
+      kit.box(ix * 1.08 + 0.54, 0.004, iz * 1.08 + 0.54, 1.04, 0.01, 1.04, tileMat, 0, 0, 0, er);
+    }
+  }
+
+  // Ceiling + LED light panels
+  kit.box(0, 3.55, 0, 11.6, 0.16, 9.8, erWallWhite, 0, 0, 0, er);
+  for (const lx of [-2.6, 0, 2.6]) {
+    for (const lz of [-2.0, 1.4]) {
+      kit.box(lx, 3.45, lz, 1.5, 0.04, 0.55, kit.unlit(0xf2fbff), 0, 0, 0, er);
+    }
+  }
+
+  // Perimeter walls + hospital teal dado rail
+  kit.box(0, 1.75, -4.8, 11.6, 3.6, 0.22, erWallWhite, 0, 0, 0, er);
+  kit.box(0, 0.62, -4.67, 11.4, 1.24, 0.04, erDadoTeal, 0, 0, 0, er);
+  kit.box(0, 1.75, 4.8, 11.6, 3.6, 0.22, erWallWhite, 0, 0, 0, er);
+  kit.box(-5.7, 1.75, 0, 0.22, 3.6, 9.8, erWallWhite, 0, 0, 0, er);
+  kit.box(-5.57, 0.62, 0, 0.04, 1.24, 9.5, erDadoTeal, 0, 0, 0, er);
+  kit.box(5.7, 1.75, 0, 0.22, 3.6, 9.8, erWallWhite, 0, 0, 0, er);
+  kit.box(5.57, 0.62, 0, 0.04, 1.24, 9.5, erDadoTeal, 0, 0, 0, er);
+
+  // North Wall Emergency Banner Sign + Red Cross
+  const erHeaderSign = kit.canvasOf(768, 180);
+  paintSignCanvas(
+    erHeaderSign,
+    '➕ 台北信義區急診室 · XINYI EMERGENCY',
+    '爆倉外傷科 ／ 散戶折疊椅腦震盪特別門診 ／ 24H 全年無休',
+    '#ff6b6b',
+    '#102428',
+  );
+  kit.mesh(
+    new THREE.PlaneGeometry(3.8, 0.86),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(erHeaderSign) })),
+    -1.35,
+    2.92,
+    -4.65,
+    er,
+  );
+  kit.box(-3.68, 2.92, -4.66, 0.52, 0.16, 0.04, erRedCross, 0, 0, 0, er);
+  kit.box(-3.68, 2.92, -4.66, 0.16, 0.52, 0.04, erRedCross, 0, 0, 0, er);
+
+  // Hospital ER Bed / Gurney (x = -1.9, z = -1.6)
+  const bedX = -1.9;
+  const bedZ = -1.6;
+  kit.box(bedX, 0.58, bedZ, 1.16, 0.12, 2.25, erSteel, 0, 0, 0, er);
+  kit.box(bedX, 0.72, bedZ, 1.08, 0.18, 2.14, kit.material(0xfafcfd, 0.85), 0, 0, 0, er);
+  kit.box(bedX, 0.83, bedZ + 0.28, 1.1, 0.07, 1.45, kit.material(0x7ac5b8, 0.88), 0, 0, 0, er);
+  kit.box(bedX, 0.88, bedZ - 0.75, 0.72, 0.14, 0.42, kit.material(0xffffff, 0.9), 0, 0.18, 0, er);
+  kit.box(bedX, 1.06, bedZ - 1.08, 1.16, 0.65, 0.08, kit.material(0xdce7ea, 0.6), 0, 0, 0, er);
+  for (const lx of [-0.5, 0.5]) {
+    for (const lz of [-0.95, 0.95]) {
+      kit.rod(bedX + lx, 0.04, bedZ + lz, bedX + lx, 0.56, bedZ + lz, 0.035, erSteel, er);
+    }
+    kit.rod(bedX + lx * 1.06, 0.65, bedZ - 0.6, bedX + lx * 1.06, 0.96, bedZ - 0.6, 0.02, erSteel, er);
+    kit.rod(bedX + lx * 1.06, 0.65, bedZ + 0.6, bedX + lx * 1.06, 0.96, bedZ + 0.6, 0.02, erSteel, er);
+    kit.rod(bedX + lx * 1.06, 0.96, bedZ - 0.6, bedX + lx * 1.06, 0.96, bedZ + 0.6, 0.022, erSteel, er);
+  }
+
+  // Privacy Curtain beside ER bed
+  kit.rod(-3.55, 2.75, -2.8, -0.35, 2.75, -2.8, 0.02, erSteel, er);
+  kit.box(-3.45, 1.65, -1.65, 0.05, 2.1, 2.2, erCurtainMat, 0, 0, 0, er);
+
+  // Stainless IV Drip Stand (interactive 'iv-drip')
+  const ivX = -0.68;
+  const ivZ = -1.65;
+  kit.rod(ivX, 0.04, ivZ, ivX, 1.98, ivZ, 0.024, erSteel, er);
+  kit.rod(ivX - 0.22, 0.04, ivZ, ivX + 0.22, 0.04, ivZ, 0.02, erSteel, er);
+  kit.rod(ivX, 0.04, ivZ - 0.22, ivX, 0.04, ivZ + 0.22, 0.02, erSteel, er);
+  kit.rod(ivX - 0.18, 1.96, ivZ, ivX + 0.18, 1.96, ivZ, 0.016, erSteel, er);
+  kit.box(ivX - 0.14, 1.74, ivZ, 0.14, 0.28, 0.07, kit.unlit(0x6bd4ff), 0, 0, 0, er);
+  kit.box(ivX + 0.14, 1.76, ivZ, 0.12, 0.24, 0.06, kit.unlit(0xffe066), 0, 0, 0, er);
+  spots.push({
+    id: 'iv-drip',
+    label: '施打高單位 B 群營養點滴',
+    scene: 'er',
+    x: ivX,
+    y: 1.5,
+    z: ivZ,
+    radius: 2.2,
+  });
+
+  // Vital-signs ECG Monitor (心電圖監視器跳出 K 線波形)
+  const ecgX = -3.02;
+  const ecgZ = -1.95;
+  kit.rod(ecgX, 0.04, ecgZ, ecgX, 1.28, ecgZ, 0.04, erSteel, er);
+  kit.box(ecgX, 0.05, ecgZ, 0.48, 0.06, 0.48, erSteel, 0, 0, 0, er);
+  kit.box(ecgX, 1.46, ecgZ, 0.72, 0.52, 0.18, kit.material(0x1d2830, 0.5), 0.32, 0, 0, er);
+  const ecgCanvas = kit.canvasOf(512, 340);
+  {
+    const g = ecgCanvas.getContext('2d')!;
+    g.fillStyle = '#071318';
+    g.fillRect(0, 0, 512, 340);
+    g.strokeStyle = 'rgba(72, 180, 140, 0.18)';
+    g.lineWidth = 1;
+    for (let x = 0; x < 512; x += 32) {
+      g.beginPath();
+      g.moveTo(x, 0);
+      g.lineTo(x, 340);
+      g.stroke();
+    }
+    for (let y = 0; y < 340; y += 32) {
+      g.beginPath();
+      g.moveTo(0, y);
+      g.lineTo(512, y);
+      g.stroke();
+    }
+    g.fillStyle = '#4ef2a1';
+    g.font = 'bold 26px "Consolas", monospace';
+    g.fillText('HR 138 BPM', 22, 42);
+    g.fillStyle = '#62d0ff';
+    g.fillText('SpO2 99%', 330, 42);
+    // ECG heartbeat + K-line plunge-and-recover waveform
+    g.strokeStyle = '#4ef2a1';
+    g.lineWidth = 4;
+    g.beginPath();
+    const pts: [number, number][] = [
+      [16, 175], [70, 175], [92, 155], [110, 195], [130, 78], [148, 245], [168, 175],
+      [230, 175], [250, 155], [268, 195], [288, 72], [308, 250], [328, 175],
+      [390, 175], [412, 92], [430, 232], [452, 175], [496, 175],
+    ];
+    pts.forEach(([px, py], idx) => (idx === 0 ? g.moveTo(px, py) : g.lineTo(px, py)));
+    g.stroke();
+    g.fillStyle = '#ff857a';
+    g.font = 'bold 22px "Microsoft JhengHei", sans-serif';
+    g.fillText('診斷：績效 -30% 散戶圍毆腦震盪', 22, 308);
+  }
+  const ecgScreen = kit.mesh(
+    new THREE.PlaneGeometry(0.64, 0.42),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(ecgCanvas) })),
+    ecgX + 0.03,
+    1.46,
+    ecgZ + 0.095,
+    er,
+  );
+  ecgScreen.rotation.y = 0.32;
+
+  // Medical Supply Cabinet (west wall)
+  kit.box(-4.85, 1.15, -2.9, 0.65, 2.1, 1.35, kit.material(0xe1ecef, 0.5), 0, 0, 0, er);
+  kit.box(-4.51, 1.55, -2.9, 0.03, 0.34, 0.11, erRedCross, 0, 0, 0, er);
+  kit.box(-4.51, 1.55, -2.9, 0.03, 0.11, 0.34, erRedCross, 0, 0, 0, er);
+
+  // ER Billing / Nursing Counter (east-north, interactive 'er-bill')
+  const deskX = 2.75;
+  const deskZ = -2.05;
+  kit.box(deskX, 0.56, deskZ, 2.35, 1.12, 0.85, kit.material(0xdce9ec, 0.6), 0, 0, 0, er);
+  kit.box(deskX, 1.14, deskZ, 2.45, 0.07, 0.95, erDadoTeal, 0, 0, 0, er);
+  kit.box(deskX - 0.45, 1.38, deskZ - 0.1, 0.52, 0.36, 0.06, black, 0, 0, 0, er);
+  const billSign = kit.canvasOf(512, 160);
+  paintSignCanvas(
+    billSign,
+    '🧾 急診批價／職災帳單櫃檯',
+    '自費急診＋42F 設備維修費 NT$30,000',
+    '#ffd166',
+    '#13262b',
+  );
+  kit.mesh(
+    new THREE.PlaneGeometry(1.75, 0.52),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(billSign) })),
+    deskX,
+    2.08,
+    deskZ - 0.35,
+    er,
+  );
+  spots.push({
+    id: 'er-bill',
+    label: '查看急診醫藥與職災維修帳單',
+    scene: 'er',
+    x: deskX,
+    y: 1.28,
+    z: deskZ + 0.42,
+    radius: 2.5,
+  });
+
+  // ER Attending Doctor NPC (陳醫師)
+  const erDoctor = createNpcRig(kit, er, 'doctor', {
+    shirt: 0xf5f9fb,
+    pants: 0x2b5773,
+    skin: 0xe6be9e,
+    hair: 0x262c32,
+    glasses: true,
+    tie: 0x2a8576,
+  });
+  kit.box(0.11, 1.11, 0.118, 0.07, 0.022, 0.015, erRedCross, 0, 0, 0, erDoctor.root);
+  kit.box(0.11, 1.11, 0.118, 0.022, 0.07, 0.015, erRedCross, 0, 0, 0, erDoctor.root);
+  erDoctor.root.position.set(0.75, 0, -1.55);
+  erDoctor.root.rotation.y = -0.25;
+  spots.push({
+    id: 'npc-doctor',
+    label: '聽急診主治陳醫師訓話',
+    scene: 'er',
+    x: 0.75,
+    y: 1.4,
+    z: -1.55,
+    radius: 3.0,
+    anchor: erDoctor.root,
+    yOffset: 1.4,
+  });
+
+  // Waiting Chairs along East Wall
+  for (const wz of [0.2, 1.0, 1.8]) {
+    kit.box(4.65, 0.44, wz, 0.56, 0.08, 0.62, kit.material(0x4a8fd4, 0.65), 0, 0, 0, er);
+    kit.box(4.9, 0.76, wz, 0.08, 0.58, 0.62, kit.material(0x4a8fd4, 0.65), 0, 0, 0, er);
+    kit.rod(4.65, 0.04, wz, 4.65, 0.42, wz, 0.04, erSteel, er);
+  }
+
+  // South Exit Automatic Glass Doors -> Return to 42F Trading Floor
+  kit.box(0, 1.25, 4.66, 2.4, 2.45, 0.08, kit.material(0x9ad3dc, 0.25, 0.2), 0, 0, 0, er);
+  kit.box(-1.24, 1.25, 4.65, 0.1, 2.5, 0.14, erSteel, 0, 0, 0, er);
+  kit.box(1.24, 1.25, 4.65, 0.1, 2.5, 0.14, erSteel, 0, 0, 0, er);
+  kit.box(0, 2.52, 4.65, 2.58, 0.12, 0.16, erSteel, 0, 0, 0, er);
+  const erExitSign = kit.canvasOf(512, 144);
+  paintSignCanvas(
+    erExitSign,
+    '🚕 辦理出院 · 返回 42F 交易室',
+    '按 E 搭計程車回信義區 42F 繼續操盤雪恥！',
+    '#73d6aa',
+    '#0e2024',
+  );
+  kit.mesh(
+    new THREE.PlaneGeometry(2.1, 0.56),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(erExitSign), side: THREE.DoubleSide })),
+    0,
+    2.88,
+    4.56,
+    er,
+  ).rotation.y = Math.PI;
+  spots.push({
+    id: 'floor-door',
+    label: '辦理出院搭車回 42F 交易室雪恥',
+    scene: 'er',
+    x: 0,
+    y: 1.35,
+    z: 4.15,
+    radius: 2.6,
+  });
+
+  // =========================================================================
   // Dynamic Texture Updaters
   // =========================================================================
   let lastMarqueeKey = '';
@@ -1953,6 +2217,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
       banini,
       qingliu,
       buffett,
+      doctor: erDoctor,
     },
     floorKevin,
     yachtKevin,
@@ -1965,6 +2230,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     banini,
     qingliu,
     buffett,
+    erDoctor,
     raiders,
     senpai,
     silentSenpai,

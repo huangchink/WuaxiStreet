@@ -16,6 +16,7 @@
       <nav aria-label="工作區"><a href="#floor" class="nav-active" id="nav-floor">交易大廳</a><a href="#portfolio" id="nav-book">我的帳本</a></nav>
       <div class="header-end">
         <button class="help" id="btn-menu"><span>🏠 模式選單</span></button>
+        <button class="help" id="btn-map"><span>🗺️ 地圖 (M)</span></button>
         <button class="help" id="btn-career"><span>🏪 生涯商店</span></button>
         <span class="career-pill" id="career-badge" title="目前職涯等級與戰利品錢包">Day 1 · Lv.1</span>
         <button class="help" id="help"><span class="help-mark">?</span><span>操作指南</span></button>
@@ -65,6 +66,7 @@
               <span>淨值 <strong id="hud-equity">$10,000.00</strong></span>
               <span>損益 <strong id="hud-pnl">+$0.00</strong></span>
               <div class="hud-btns">
+                <button type="button" id="hud-map">地圖</button>
                 <button type="button" id="hud-pk">PK榜</button>
                 <button type="button" id="hud-book">帳本</button>
                 <button type="button" id="hud-finish">結算</button>
@@ -103,8 +105,9 @@
           <div class="fallback" id="fallback" hidden>此瀏覽器無法顯示 3D 場景。仍可使用下方交易終端。</div>
         </div>
         <div class="control-strip">
-          <div class="control-hints"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動</span><span><i class="mouse-icon"></i> 滑鼠環視</span><span><kbd>E</kbd> 互動</span><span><kbd>TAB</kbd> 帳本</span><span><kbd>SHIFT</kbd> PK榜</span><span><kbd>1</kbd><kbd>2</kbd> 槍/刀</span><span><kbd>F</kbd> 全螢幕</span><span><kbd>ESC</kbd> 釋放游標</span></div>
+          <div class="control-hints"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動</span><span><i class="mouse-icon"></i> 滑鼠環視</span><span><kbd>E</kbd> 互動</span><span><kbd>M</kbd> 地圖</span><span><kbd>TAB</kbd> 帳本</span><span><kbd>SHIFT</kbd> PK榜</span><span><kbd>1</kbd><kbd>2</kbd> 槍/刀</span><span><kbd>F</kbd> 全螢幕</span><span><kbd>ESC</kbd> 釋放游標</span></div>
           <div class="gag-strip" id="floor-strip">
+            <button type="button" class="gag-btn" id="btn-floor-map" title="按下 M 開啟信義區・華西街立體導覽地圖">🗺️ 地圖(M)</button>
             <button type="button" class="gag-btn" id="btn-pk" title="按下 Shift 查看四人操盤 PK 戰績榜">🏆 PK戰績</button>
             <button type="button" class="gag-btn" id="btn-wpn-pistol" title="按 1 裝備鎮暴手槍">🔫 手槍(1)</button>
             <button type="button" class="gag-btn" id="btn-wpn-knife" title="按 2 裝備華西街西瓜刀">🔪 西瓜刀(2)</button>
@@ -120,11 +123,19 @@
             <button type="button" class="gag-btn" id="btn-taipei" title="搭電梯下樓逛台北（放假開放）">🏖️ 逛台北</button>
           </div>
           <div class="gag-strip" id="taipei-strip" hidden>
+            <button type="button" class="gag-btn" id="btn-taipei-map">🗺️ 地圖(M)</button>
             <button type="button" class="gag-btn" id="btn-boba">🧋 買珍奶</button>
             <button type="button" class="gag-btn" id="btn-chicken">🐔 買雞排</button>
             <button type="button" class="gag-btn" id="btn-claw">🕹️ 夾娃娃</button>
             <button type="button" class="gag-btn" id="btn-scooter">🛵 按喇叭</button>
             <button type="button" class="gag-btn" id="btn-back-floor">🏢 回 42F</button>
+          </div>
+          <div class="gag-strip" id="er-strip" hidden>
+            <button type="button" class="gag-btn" id="btn-er-map">🗺️ 地圖(M)</button>
+            <button type="button" class="gag-btn" id="btn-iv">💉 打點滴補血</button>
+            <button type="button" class="gag-btn" id="btn-er-bill">🧾 急診職災帳單</button>
+            <button type="button" class="gag-btn" id="btn-er-doc">👨‍⚕️ 問診陳醫師</button>
+            <button type="button" class="gag-btn" id="btn-er-exit">🚕 辦理出院回 42F</button>
           </div>
         </div>
       </section>

@@ -16,7 +16,7 @@ export type { WeaponId } from './world.ts';
 export type RaidEvent =
   | { type: 'raid-started'; remaining: number }
   | { type: 'player-hit'; playerHp: number; by: string }
-  | { type: 'player-revived' }
+  | { type: 'player-down'; by: string }
   | { type: 'raid-cleared' };
 
 export interface AttackOutcome {
@@ -541,6 +541,7 @@ const SCENE_BG: Record<SceneId, number> = {
   taipei: 0x1b2842,
   yacht: 0x4ca0d6,
   park: 0x1b2430,
+  er: 0xdbe7e8,
 };
 
 const SCENE_SPAWN: Record<SceneId, { pos: [number, number, number]; look: [number, number, number] }> = {
@@ -549,6 +550,7 @@ const SCENE_SPAWN: Record<SceneId, { pos: [number, number, number]; look: [numbe
   taipei: { pos: [0, 1.55, 4.1], look: [0, 1.85, -4.5] },
   yacht: { pos: [0, 1.55, 2.4], look: [0, 1.45, -3.5] },
   park: { pos: [-0.3, 1.55, 2.6], look: [0.4, 1.1, -1.5] },
+  er: { pos: [0, 1.55, 2.35], look: [-0.35, 1.38, -1.65] },
 };
 
 export function createRoom(container: HTMLElement, handlers: RoomHooks) {
@@ -865,6 +867,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       banini: { id: 'banini', name: '八年級股海女神 巴逆逆', role: '妖股反指標', mood: 'panic', prop: 'phone', line: '' },
       qingliu: { id: 'qingliu', name: '指數化傳教士 清流君', role: '只買大盤 ETF', mood: 'happy', prop: 'clipboard', line: '' },
       buffett: { id: 'buffett', name: '奧馬哈股神 巴菲特', role: '波克夏前十大滿倉', mood: 'happy', prop: 'can', line: '' },
+      doctor: { id: 'doctor', name: '信義急診主治 陳醫師', role: '專治爆倉與折疊椅腦震盪', mood: 'nagging', prop: 'clipboard', line: '' },
     },
     tickerText: '按 E 使用終端、敲木魚、擲硬幣或逛台北！',
     panicArmed: false,
@@ -885,6 +888,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   let lastAttackAt = 0;
   let raidActive = false;
   let playerHp = 100;
+  let knockdownUntil = 0;
   let combatDamageMult = 1;
   let combatDamageTakenMult = 1;
 
@@ -945,7 +949,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
 
   function applySceneSpawn(sceneId: SceneId) {
     currentScene = sceneId;
-    for (const id of ['floor', 'rooftop', 'taipei', 'yacht', 'park'] as const) {
+    for (const id of ['floor', 'rooftop', 'taipei', 'yacht', 'park', 'er'] as const) {
       world.groups[id].visible = id === sceneId;
     }
     scene.background = new THREE.Color(SCENE_BG[sceneId]);
@@ -1065,6 +1069,21 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       if (Math.hypot(x - 1.45, z + 1.55) <= .48) return false;
       return true;
     }
+    if (currentScene === 'er') {
+      if (x < -5.1 || x > 5.1 || z < -4.2 || z > 4.25) return false;
+      // ER gurney bed + curtain + ECG stand
+      if (x > -3.55 && x < -0.95 && z > -2.85 && z < -0.35) return false;
+      // Supply cabinet on west wall
+      if (x < -4.25 && z < -2.05) return false;
+      // Billing counter
+      if (x > 1.38 && x < 4.15 && z > -2.68 && z < -1.42) return false;
+      // Waiting chairs on east wall
+      if (x > 4.18 && z > -0.25 && z < 2.25) return false;
+      // Dr. Chen & IV stand
+      if (Math.hypot(x - 0.75, z + 1.55) <= 0.48) return false;
+      if (Math.hypot(x + 0.68, z + 1.65) <= 0.34) return false;
+      return true;
+    }
     // park
     if (x < -4.9 || x > 4.9 || z < -4.0 || z > 3.85) return false;
     if (x > -2.62 && x < -.58 && z > -1.96 && z < -.84) return false;
@@ -1159,11 +1178,17 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
           raider.rig.root.position.z = nz;
         } else if (nowMs >= raider.nextHitAt) {
           raider.nextHitAt = nowMs + 1450;
-          const hitDmg = Math.max(1, Math.round(8 * combatDamageTakenMult));
+          const hitDmg = Math.max(2, Math.round(16 * combatDamageTakenMult));
           playerHp = Math.max(0, playerHp - hitDmg);
           if (playerHp <= 0) {
-            playerHp = 100;
-            handlers.onRaidEvent?.({ type: 'player-revived' });
+            raidActive = false;
+            knockdownUntil = nowMs + 850;
+            for (const r of world.raiders) {
+              r.state = 'inactive';
+              r.rig.root.visible = false;
+            }
+            handlers.onRaidEvent?.({ type: 'player-down', by: raider.name });
+            break;
           } else {
             handlers.onRaidEvent?.({ type: 'player-hit', playerHp, by: raider.name });
           }
@@ -1246,12 +1271,17 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     } else if (currentScene === 'park') {
       faceBillboard(world.parkAuntie);
       moved = true;
+    } else if (currentScene === 'er') {
+      world.erDoctor.rightArm.rotation.x = -0.52 + Math.sin(t * 2.6) * 0.12;
+      faceBillboard(world.erDoctor);
+      moved = true;
     }
 
     return moved;
   }
 
   function updateWeaponViewmodel(nowMs: number) {
+    weaponRig.visible = currentScene === 'floor';
     pistolGroup.visible = currentWeapon === 'pistol';
     knifeGroup.visible = currentWeapon === 'knife';
     muzzleFlash.visible = currentWeapon === 'pistol' && nowMs < muzzleUntil;
@@ -1303,7 +1333,13 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
 
     const animated = animateNpcAndProps(time, dt);
     const shaking = comedyState.caffeineLevel >= 3 && !comedyState.reducedMotion;
-    if (shaking) {
+    if (time < knockdownUntil && !comedyState.reducedMotion) {
+      const p = 1 - (knockdownUntil - time) / 850;
+      const drop = Math.sin(Math.min(1, p * 1.4) * Math.PI * 0.5);
+      camera.position.y = baseY - drop * 0.52;
+      camera.rotation.set(pitch - drop * 0.18, yaw, drop * 0.34, 'YXZ');
+      dirty = true;
+    } else if (shaking) {
       const amp = .007 * Math.min(6, comedyState.caffeineLevel - 1);
       camera.position.y = baseY + Math.sin(time * .043) * amp;
       camera.rotation.set(pitch + Math.cos(time * .057) * amp, yaw + Math.sin(time * .051) * amp, 0, 'YXZ');
@@ -1314,7 +1350,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     }
     updateWeaponViewmodel(time);
 
-    const activeFx = time < woodfishAnimUntil || time < coinAnimUntil || time < champagneAnimUntil || time < clawAnimUntil || time < pistolAnimUntil || time < knifeAnimUntil || raidActive || Date.now() < comedyState.panicAlarmUntil;
+    const activeFx = time < woodfishAnimUntil || time < coinAnimUntil || time < champagneAnimUntil || time < clawAnimUntil || time < pistolAnimUntil || time < knifeAnimUntil || time < knockdownUntil || raidActive || Date.now() < comedyState.panicAlarmUntil;
     if (renderer && (animated || activeFx)) {
       dirty = true;
     } else if (!renderer && (animated || activeFx) && time - lastSoftDraw > 95) {
@@ -1367,6 +1403,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       world.updateNpcBubble(world.banini, next.npcStates.banini);
       world.updateNpcBubble(world.qingliu, next.npcStates.qingliu);
       world.updateNpcBubble(world.buffett, next.npcStates.buffett);
+      world.updateNpcBubble(world.erDoctor, next.npcStates.doctor);
       world.updateNpcBubble(world.senpai, next.npcStates.senpai);
       world.updateMarquee(next.tickerText, Date.now() < next.panicAlarmUntil);
       world.updateRooftopSign(next.pnl < 0);

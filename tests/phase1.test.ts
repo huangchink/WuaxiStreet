@@ -7,6 +7,7 @@ import { getInstrument } from '../src/universe.ts'
 import { getTwInstrument } from '../src/tw-universe.ts'
 import {
   CAREER_STORAGE_KEY,
+  ER_MEDICAL_FEE_TWD,
   buyUpgrade,
   defaultCareerSave,
   getCareerRank,
@@ -15,6 +16,7 @@ import {
   saveCareer,
   type StorageLike,
 } from '../src/career.ts'
+import { createComedyStats, evaluateShiftRoast, getNpcReaction } from '../src/comedy.ts'
 
 test('TradingEngine 計算台股手續費、ETF vs 個股證交稅、限價單／停損單與撤單', () => {
   assert.equal(isEtfSymbol('0050.TW'), true)
@@ -216,4 +218,72 @@ test('桌面 9 螢幕同時涵蓋 AAPL/MSFT/NVDA 與 MU/TSM/GOOG/GEV/KO/AVGO，�
   const withCustom = resolveMonitorTickers(US_MONITOR_SYMBOLS, 'GME')
   assert.equal(withCustom.length, 9)
   assert.equal(withCustom[4], 'GME')
+})
+
+test('散戶暴動擊倒死亡機制：強制市價平倉、急診室結局、陳醫師對話、扣除 NT$30,000 醫藥費與解鎖職災烈士', () => {
+  const engine = new TradingEngine(10_000, {
+    feeRate: 0.001,
+    maxLeverage: 2,
+    allowShort: true,
+  })
+  const t0 = 1_700_000_000_000
+  engine.tick({ symbol: 'AAPL', price: 200, time: t0 }, t0)
+  engine.tick({ symbol: 'NVDA', price: 150, time: t0 }, t0)
+
+  // 建立一筆多單 (10 AAPL) 與一筆空單 (-10 NVDA)
+  engine.submit({ id: 'b1', symbol: 'AAPL', side: 'buy', quantity: 10 }, t0 + 1)
+  engine.submit({ id: 's1', symbol: 'NVDA', side: 'sell', quantity: 10 }, t0 + 1)
+  engine.tick({ symbol: 'AAPL', price: 190, time: t0 + 10 }, t0 + 10)
+  engine.tick({ symbol: 'NVDA', price: 160, time: t0 + 10 }, t0 + 10)
+  assert.equal(engine.snapshot().positions.AAPL, 10)
+  assert.equal(engine.snapshot().positions.NVDA, -10)
+
+  // 遭擊倒送急診：強制市價平倉並結算
+  const settled = engine.forceLiquidateAndSettle('散戶暴動送醫，強制市價平倉', t0 + 20)
+  assert.equal(settled.settled, true)
+  assert.equal(settled.positions.AAPL, 0)
+  assert.equal(settled.positions.NVDA, 0)
+  assert.ok(settled.orders.some(o => o.forcedLiquidation && o.symbol === 'AAPL'))
+  assert.ok(settled.orders.some(o => o.forcedLiquidation && o.symbol === 'NVDA'))
+
+  // 結算評價優先推薦信義急診室 ('er')，且急診陳醫師對話正常
+  const stats = createComedyStats()
+  stats.knockedOut = true
+  const roast = evaluateShiftRoast(settled, stats)
+  assert.equal(roast.recommendedScene, 'er')
+  assert.ok(roast.title.includes('急診室'))
+
+  const doc = getNpcReaction('doctor', {
+    account: settled,
+    mode: 'auto',
+    session: 'regular',
+    scene: 'er',
+    variant: 0,
+  })
+  assert.equal(doc.id, 'doctor')
+  assert.ok(doc.name.includes('陳醫師'))
+
+  // 職涯結算扣除 NT$30,000 醫藥費、KPI 失敗、hospitalVisitsCount +1、解鎖 er_martyr
+  const save = defaultCareerSave() // walletTwd = 30,000
+  const outcome = recordShiftSettlement(save, {
+    market: 'tw',
+    modeLabel: '即時行情盤',
+    pnl: 20_000,
+    returnPct: 6.5, // 即使帳面 > 5%，因倒地送醫 KPI 仍不發獎金
+    filledCount: 2,
+    beatBuffett: true,
+    beatQingliu: true,
+    hadShortProfit: false,
+    tacoSeenCount: 0,
+    raidsClearedInShift: 0,
+    marginCallsInShift: 0,
+    scenarioCompleted: false,
+    knockedOutInShift: true,
+  })
+  assert.equal(outcome.goalCompleted, false)
+  assert.equal(outcome.bonusTwd, 0)
+  assert.equal(outcome.medicalFeeTwd, ER_MEDICAL_FEE_TWD)
+  assert.equal(outcome.save.walletTwd, 30_000 + 20_000 - 30_000)
+  assert.equal(outcome.save.hospitalVisitsCount, 1)
+  assert.ok(outcome.save.achievements.includes('er_martyr'))
 })

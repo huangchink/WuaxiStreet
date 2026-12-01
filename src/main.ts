@@ -55,6 +55,7 @@ import {
 import type { MarketEvent, ScenarioId } from './events';
 import {
   ACHIEVEMENT_CATALOG,
+  ER_MEDICAL_FEE_TWD,
   UPGRADE_CATALOG,
   buyUpgrade,
   getCareerRank,
@@ -66,7 +67,7 @@ import {
 } from './career';
 import type { CareerSave, SettlementOutcome, UpgradeId } from './career';
 
-type Panel = 'terminal' | 'book' | 'finish' | 'summary' | 'help' | 'mode' | 'fortune' | 'outing' | 'news' | 'pk' | 'wall' | 'menu' | 'career' | 'tutorial';
+type Panel = 'terminal' | 'book' | 'finish' | 'summary' | 'help' | 'mode' | 'fortune' | 'outing' | 'news' | 'pk' | 'wall' | 'menu' | 'career' | 'tutorial' | 'map';
 type Mode = 'auto' | 'practice' | 'scenario' | 'holiday' | 'live';
 
 interface UpstreamQuote {
@@ -267,6 +268,7 @@ let equippedWeapon: WeaponId = 'none';
 let pointerLocked = false;
 let raidReasonText = '';
 let lastRaidEventText = '';
+let lastCoffeeHealAt = 0;
 const rivalLeagues: Record<MarketMode, RivalLeague> = {
   us: new RivalLeague(10_000, undefined, 'us'),
   tw: new RivalLeague(300_000, undefined, 'tw'),
@@ -288,7 +290,7 @@ const liveMarks: Record<SymbolId, number> = {
   ...Object.fromEntries(TW_ALL_INSTRUMENTS.map(item => [item.symbol, item.basePrice])),
 };
 const npcVariants: Record<NpcId, number> = {
-  kevin: 0, ahzhe: 0, auntie: 0, kai: 0, senpai: 0, banini: 0, qingliu: 0, buffett: 0,
+  kevin: 0, ahzhe: 0, auntie: 0, kai: 0, senpai: 0, banini: 0, qingliu: 0, buffett: 0, doctor: 0,
 };
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
@@ -298,6 +300,7 @@ const sceneMeta: Record<SceneId, { kicker: string; title: string; location: stri
   taipei: { kicker: 'HOLIDAY OUTING · XINYI', title: '台北信義街頭夜市', location: 'TAIPEI STREET · 1F' },
   yacht: { kicker: 'PROFIT CELEBRATION', title: '大稻埕私人遊艇', location: 'TAMSUI RIVER · VIP' },
   park: { kicker: 'BUDGET HOUSING', title: '大安森林公園紙箱區', location: 'DAAN PARK · BENCH #4' },
+  er: { kicker: 'EMERGENCY ROOM · XINYI 1F', title: '台北信義區急診室', location: 'XINYI HOSPITAL · ER' },
 };
 
 function toast(message: string) {
@@ -836,6 +839,7 @@ function buildNpcStates(account: Snapshot | undefined, standings?: readonly Comp
     banini: getNpcReaction('banini', { ...ctx, variant: npcVariants.banini }),
     qingliu: getNpcReaction('qingliu', { ...ctx, variant: npcVariants.qingliu }),
     buffett: getNpcReaction('buffett', { ...ctx, variant: npcVariants.buffett }),
+    doctor: getNpcReaction('doctor', { ...ctx, variant: npcVariants.doctor }),
   };
   if (standings) {
     for (const id of ['banini', 'qingliu', 'buffett'] as const) {
@@ -977,13 +981,30 @@ function performAttack() {
 function handleRaidEvent(event: RaidEvent) {
   if (event.type === 'player-hit') {
     sfx.play('hit');
-    lastRaidEventText = `💢 被【${event.by}】敲到！目前護盾 HP ${event.playerHp}/100`;
+    lastRaidEventText = `💢 被【${event.by}】重擊！目前護盾 HP ${event.playerHp}/100`;
     renderComedyHud(current());
-  } else if (event.type === 'player-revived') {
-    sfx.play('panic');
-    lastRaidEventText = '💉 被散戶圍毆暈倒，緊急灌下雙倍美式復活！(HP 恢復 100)';
-    toast('💉 你被暴走散戶圍毆到 HP 歸零，趕快喝咖啡回血並拿槍反擊！');
+  } else if (event.type === 'player-down') {
+    stats.knockedOut = true;
+    equippedWeapon = 'none';
+    room?.setWeapon('none');
+    panicAlarmUntil = Date.now() + 2800;
+    sfx.play('siren');
+    window.setTimeout(() => sfx.play('panic'), 200);
+    lastRaidEventText = `🚑 遭【${event.by}】擊倒重傷！救護車緊急送往信義區急診室…`;
+    spawnFx('🚑 護盾歸零倒地！緊急送往信義區急診室！！');
+    toast(`🚑 你被暴走散戶【${event.by}】敲暈倒地！部位已強制市價平倉，並扣除 NT$${ER_MEDICAL_FEE_TWD.toLocaleString()} 急診與設備維修費！`);
+
+    if (mode === 'live' && activeMarket === 'us') {
+      if (client.finish()) requestedFinish = true;
+    } else {
+      activeEngine().forceLiquidateAndSettle(`遭散戶【${event.by}】擊倒送醫，強制市價平倉`);
+    }
     renderComedyHud(current());
+    window.setTimeout(() => {
+      room?.healPlayer(100);
+      setScene('er');
+      openPanel('summary');
+    }, 850);
   } else if (event.type === 'raid-cleared') {
     shiftRaidsCleared += 1;
     renderComedyHud(current());
@@ -1059,9 +1080,10 @@ function renderComedyHud(account: Snapshot | undefined, standings?: readonly Com
     enterBtn.title = '點擊返回 42F 台北信義交易室';
   }
 
-  // Toggle floor vs taipei street quick action strip
-  get('floor-strip').hidden = activeScene === 'taipei';
+  // Toggle floor vs taipei street vs ER quick action strip
+  get('floor-strip').hidden = activeScene === 'taipei' || activeScene === 'er';
   get('taipei-strip').hidden = activeScene !== 'taipei';
+  get('er-strip').hidden = activeScene !== 'er';
   get('btn-wpn-pistol').classList.toggle('armed-wpn', activeWeapon === 'pistol');
   get('btn-wpn-knife').classList.toggle('armed-wpn', activeWeapon === 'knife');
   get('btn-wpn-fire').hidden = activeWeapon === 'none' && !combat?.raidActive;
@@ -1303,6 +1325,7 @@ const headings: Record<Panel, [string, string]> = {
   outing: ['HOLIDAY PASS','現在還在交易時段喔！'],
   news: ['BREAKING NEWS · LIVE','華西街財經台：哲哲震撼快訊'],
   pk: ['TRADER PK · SHIFT','華西街傳奇操盤 PK 戰績榜'],
+  map: ['XINYI DISTRICT MAP · KEY M','信義區・華西街立體導覽地圖'],
 };
 
 function startScenario(scenarioId: ScenarioId, market: MarketMode = activeMarket) {
@@ -1737,6 +1760,151 @@ function renderPkLeaderboard(standings: readonly CompetitorStanding[] = activeLe
   dialog.scrollTop = prevDialogScroll;
 }
 
+function travelFromMap(target: SceneId) {
+  if (target === 'taipei' && !isHolidayOpen()) {
+    openPanel('outing');
+    return;
+  }
+  closePanel();
+  sfx.play('talk');
+  setScene(target);
+  const arrivalNotes: Record<SceneId, string> = {
+    floor: '🏢 已抵達 42F 台北信義交易室！',
+    rooftop: '🌬️ 已抵達 43F 信義頂樓天台，吹吹風冷靜一下！',
+    taipei: '🏮 已抵達 1F 台北信義街頭夜市商圈！',
+    er: '🚑 已抵達 1F 台北信義區急診室（爆倉外傷／腦震盪特別門診）！',
+    yacht: '🛥️ 已登上大稻埕私人遊艇 VIP 甲板！',
+    park: '📦 已抵達大安森林公園紙箱區（長椅 #4）！',
+  };
+  toast(arrivalNotes[target]);
+}
+
+function renderMap() {
+  content.replaceChildren();
+  const wrap = node('div', '', 'world-map-wrap');
+
+  const blueprint = node('div', '', 'map-blueprint');
+  const bpHead = node('div', '', 'map-blueprint-head');
+  bpHead.append(
+    node('span', `📍 目前位置：${sceneMeta[activeScene].title}`),
+    node('span', `按 M 隨時開關地圖 ｜ 急診送醫紀錄：${careerSave.hospitalVisitsCount ?? 0} 次`),
+  );
+
+  const makePill = (sceneId: SceneId, title: string, sub: string) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `map-pill${activeScene === sceneId ? ' is-current' : ''}`;
+    b.append(node('span', title), node('small', activeScene === sceneId ? '📍 目前位置' : sub));
+    b.onclick = () => travelFromMap(sceneId);
+    return b;
+  };
+
+  const schematic = node('div', '', 'map-schematic');
+  const leftCol = node('div', '', 'map-col');
+  leftCol.append(
+    node('div', '── 淡水河碼頭 ──', 'map-connector'),
+    makePill('yacht', '🛥️ 大稻埕遊艇', 'VIP 慶功'),
+  );
+
+  const centerCol = node('div', '', 'map-col');
+  centerCol.append(
+    makePill('rooftop', '🌬️ 43F 信義頂樓天台', '逃生梯 ↕'),
+    node('div', '↕ 逃生樓梯', 'map-connector'),
+    makePill('floor', '🏢 42F 台北信義交易室', '主戰場'),
+    node('div', '↕ 高速電梯 ／ 救護擔架', 'map-connector'),
+    makePill('taipei', '🏮 1F 信義街頭夜市', isHolidayOpen() ? '開放中' : '休假開放'),
+    makePill('er', '🚑 1F 信義區急診室', '24H 急診'),
+  );
+
+  const rightCol = node('div', '', 'map-col');
+  rightCol.append(
+    node('div', '── 捷運信義線 ──', 'map-connector'),
+    makePill('park', '📦 大安森林公園', '免費紙箱'),
+  );
+
+  schematic.append(leftCol, centerCol, rightCol);
+  blueprint.append(bpHead, schematic);
+  wrap.append(blueprint);
+
+  const zones: Array<{
+    id: SceneId;
+    title: string;
+    floorTag: string;
+    desc: string;
+    npcs: string;
+  }> = [
+    {
+      id: 'floor',
+      title: '🏢 台北信義交易室',
+      floorTag: '信義金融大樓 42F',
+      desc: '9 螢幕主力看盤桌、台美股行情巨幕、哲哲財經新聞台、金牛祭壇與防暴武器架。',
+      npcs: 'NPC：Kevin・阿哲・阿姨・阿凱・巴逆逆・清流君・巴菲特',
+    },
+    {
+      id: 'er',
+      title: '🚑 台北信義區急診室',
+      floorTag: '信義醫療中心 1F',
+      desc: '散戶暴動圍毆倒地後的急救站！設有急診病床、K 線心電圖機、高單位點滴架與職災批價櫃檯。',
+      npcs: 'NPC：急診主治 陳醫師（專治爆倉腦震盪）',
+    },
+    {
+      id: 'rooftop',
+      title: '🌬️ 信義頂樓天台',
+      floorTag: '信義金融大樓 43F',
+      desc: '俯瞰台北 101 夜景的冷靜專區，可對著夜空大喊「還我本金」抒發虧損壓力。',
+      npcs: 'NPC：1200 梯山頂吹風前輩',
+    },
+    {
+      id: 'taipei',
+      title: '🏮 台北信義街頭夜市',
+      floorTag: '信義商圈 1F',
+      desc: '休市放假開放外出！可買全糖珍奶加速、吃脆皮大雞排、玩夾娃娃機與按機車喇叭。',
+      npcs: 'NPC：逛街阿哲・收租林阿姨',
+    },
+    {
+      id: 'yacht',
+      title: '🛥️ 大稻埕私人遊艇',
+      floorTag: '大稻埕碼頭 VIP',
+      desc: '單輪大賺慶功勝地！在淡水河甲板開香檳噴發，享受風控主管親自彎腰遞毛巾。',
+      npcs: 'NPC：狗腿模式 Kevin',
+    },
+    {
+      id: 'park',
+      title: '📦 大安森林公園紙箱區',
+      floorTag: '大安區長椅 #4',
+      desc: '大賠爆倉後的溫馨避風港，提供雙層顯卡厚紙箱試躺，隨時可搭捷運回 42F 東山再起。',
+      npcs: 'NPC：關心你的掃地林阿姨',
+    },
+  ];
+
+  const grid = node('div', '', 'map-grid');
+  for (const z of zones) {
+    const isHere = activeScene === z.id;
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = `map-node${isHere ? ' is-current' : ''}${z.id === 'er' ? ' is-er' : ''}`;
+    const top = node('div', '', 'map-node-top');
+    top.append(
+      node('strong', z.title),
+      node('span', isHere ? '📍 目前位置' : z.floorTag, `map-tag${isHere ? ' here' : z.id === 'er' ? ' er' : ''}`),
+    );
+    const foot = node('div', '', 'map-node-foot');
+    foot.append(
+      node('span', z.npcs),
+      node('span', isHere ? '✔ 已在此處' : '點擊前往 →'),
+    );
+    card.append(top, node('p', z.desc), foot);
+    card.onclick = () => travelFromMap(z.id);
+    grid.append(card);
+  }
+  wrap.append(grid);
+
+  const actions = node('div', '', 'dialog-actions');
+  actions.append(action('關閉地圖 (M)', closePanel, true));
+  wrap.append(actions);
+  content.append(wrap);
+}
+
 function openPanel(next: Panel) {
   room?.setEnabled(false);
   if (document.pointerLockElement) document.exitPointerLock();
@@ -1750,6 +1918,7 @@ function openPanel(next: Panel) {
   if (next === 'menu') renderMenu();
   if (next === 'career') renderCareer();
   if (next === 'tutorial') renderTutorial();
+  if (next === 'map') renderMap();
   if (next === 'terminal') setupTerminal();
   if (next === 'book' || next === 'summary') renderBook();
   if (next === 'fortune') renderFortune();
@@ -1782,7 +1951,7 @@ function openPanel(next: Panel) {
     },true)); content.append(buttons);
   }
   if (next === 'help') {
-    content.innerHTML = `<ol class="guide-list"><li>點擊畫面進入第一人稱視角。WASD 移動、滑鼠轉頭、按 F 一鍵全螢幕、按 Tab 開關「我的帳本」、按 Shift 查看「巴逆逆 / 清流君 / 巴菲特 PK 戰績榜」。</li><li>支援「🇺🇸 美股 USD（市值前 3,000＋ETF前10）」與「🇹🇼 台股 TWD（上市／上櫃／台股ETF，紅漲綠跌）」雙市場隨時切換！台股收盤時可切換「模擬練習盤」24H 操盤。</li><li>若場上任一位操盤手單輪績效跌至 ${RAID_TRIGGER_RETURN_PCT}%，憤怒散戶將衝進交易室！按 1 裝備鎮暴手槍、按 2 拿華西街西瓜刀，對準散戶按滑鼠左鍵或空白鍵制服暴民。</li><li>休市放假時後方電梯解鎖，可下樓逛台北夜市喝珍奶、吃雞排、玩夾娃娃機！</li></ol>`;
+    content.innerHTML = `<ol class="guide-list"><li>點擊畫面進入第一人稱視角。WASD 移動、滑鼠轉頭、按 <strong>M</strong> 開啟「信義區立體導覽地圖」、按 F 全螢幕、按 Tab 開關帳本、按 Shift 查看 PK 戰績榜。</li><li>支援「🇺🇸 美股 USD（市值前 3,000＋ETF前10）」與「🇹🇼 台股 TWD（上市／上櫃／台股ETF，紅漲綠跌）」雙市場切換！</li><li>若場上任一位操盤手單輪績效跌至 ${RAID_TRIGGER_RETURN_PCT}%，憤怒散戶將衝進交易室！按 1 裝備手槍、按 2 拿西瓜刀反擊；若護盾 HP 被打到歸零，將被抬進「🚑 信義區急診室」、強制市價平倉並扣除 NT$30,000 醫藥維修費！</li><li>休市放假時後方電梯解鎖，可下樓逛台北夜市喝珍奶、吃雞排、玩夾娃娃機！</li></ol>`;
   }
   if (next === 'mode') { showModes(); void refreshStatus(); }
 }
@@ -1919,18 +2088,25 @@ function handleInteract(id: InteractId) {
     }
     case 'coffee':
     case 'espresso': {
+      const now = Date.now();
       stats.coffees += 1;
       caffeineStacks += 1;
-      stats.caffeineUntil = Date.now() + 22_000;
+      stats.caffeineUntil = now + 22_000;
       sfx.play('coffee');
-      const healed = careerSave.upgrades.includes('espresso_pro') ? room?.healPlayer(100) : undefined;
+      const hasPro = careerSave.upgrades.includes('espresso_pro');
+      const cooldownLeftSec = Math.ceil((lastCoffeeHealAt + 10_000 - now) / 1000);
+      let healed: number | undefined;
+      if (now - lastCoffeeHealAt >= 10_000) {
+        lastCoffeeHealAt = now;
+        healed = room?.healPlayer(hasPro ? 100 : 25);
+      }
       const prefix = id === 'espresso' ? '☕ 拍爆故障咖啡機！' : '☕ 一口悶掉濃縮！';
       const msg = healed !== undefined
-        ? `${prefix}義式咖啡機發揮功效，護盾 HP 已回滿 (${healed})！`
-        : caffeineStacks >= 3
-          ? `${prefix}第 ${caffeineStacks} 杯咖啡因過量，手抖模式啟動！`
-          : `${prefix}移速提升中（連續第 ${caffeineStacks} 杯）`;
-      spawnFx(healed !== undefined ? '☕ 回血補滿 HP 100！' : caffeineStacks >= 3 ? `⚡ 咖啡過量 x${caffeineStacks}（手抖中）` : `⚡ 咖啡因加速 x${caffeineStacks}`);
+        ? (hasPro
+            ? `${prefix}頂級義式咖啡機發威，護盾 HP 已回滿 (${healed}/100)！`
+            : `${prefix}回復 +25 護盾（目前 HP ${healed}/100，回血冷卻 10 秒）`)
+        : `${prefix}移速提升 x${caffeineStacks}（護盾回血冷卻剩 ${Math.max(1, cooldownLeftSec)} 秒）`;
+      spawnFx(healed !== undefined ? (hasPro ? '☕ 回血補滿 HP 100！' : `☕ 護盾回血 → HP ${healed}`) : `⚡ 咖啡加速 x${caffeineStacks}`);
       toast(msg);
       render();
       return;
@@ -1982,11 +2158,13 @@ function handleInteract(id: InteractId) {
         openPanel('outing');
       }
       return;
-    case 'floor-door':
+    case 'floor-door': {
+      const fromEr = activeScene === 'er';
       sfx.play('talk');
       setScene('floor');
-      toast('🏢 已搭電梯返回 42F 台北信義交易室！');
+      toast(fromEr ? '🚕 已辦理出院，搭計程車返回 42F 台北信義交易室雪恥！' : '🏢 已搭電梯返回 42F 台北信義交易室！');
       return;
+    }
     case 'shout':
       sfx.play('shout');
       spawnFx('📢 「還——我——本——金——！！」');
@@ -2032,6 +2210,26 @@ function handleInteract(id: InteractId) {
       spawnFx('📦 大安森林公園第一排・免租金');
       toast('📦 試躺報告：雙層瓦楞紙箱保暖抗跌，比你剛剛買的股票穩多了。');
       return;
+    case 'iv-drip': {
+      const hp = room?.healPlayer(100) ?? 100;
+      caffeineStacks = Math.max(caffeineStacks, 2);
+      stats.caffeineUntil = Date.now() + 30_000;
+      sfx.play('bell');
+      spawnFx(`💉 高單位 B 群營養點滴！HP ${hp}/100`);
+      toast('💉 護理師幫你換上一袋高單位 B 群營養點滴，體力與護盾完全恢復！');
+      render();
+      return;
+    }
+    case 'er-bill': {
+      sfx.play('paper');
+      if (current()?.settled) {
+        openPanel('summary');
+      } else {
+        spawnFx(`🧾 急診自費行情：NT$${ER_MEDICAL_FEE_TWD.toLocaleString()}`);
+        toast(`🧾 急診批價櫃檯：「被散戶打進來一趟自費醫藥＋42F 螢幕維修費共 NT$${ER_MEDICAL_FEE_TWD.toLocaleString()}，生涯累計住院 ${careerSave.hospitalVisitsCount ?? 0} 次！」`);
+      }
+      return;
+    }
     case 'npc-kevin':
     case 'npc-ahzhe':
     case 'npc-auntie':
@@ -2039,7 +2237,8 @@ function handleInteract(id: InteractId) {
     case 'npc-senpai':
     case 'npc-banini':
     case 'npc-qingliu':
-    case 'npc-buffett': {
+    case 'npc-buffett':
+    case 'npc-doctor': {
       const npcId = id.slice(4) as NpcId;
       npcVariants[npcId] += 1;
       const npc = buildNpcStates(current(), activeLeague().standings(current(), liveMarks))[npcId];
@@ -2362,6 +2561,7 @@ function finalizeShiftIfNeeded(account: Snapshot) {
     raidsClearedInShift: shiftRaidsCleared,
     marginCallsInShift: shiftMarginCalls,
     scenarioCompleted: Boolean(mode === 'scenario' && scenarioRunner?.finished),
+    knockedOutInShift: Boolean(stats.knockedOut),
   });
   careerSave = outcome.save;
   lastSettlementOutcome = outcome;
@@ -2396,6 +2596,15 @@ function renderBook() {
 
     if (lastSettlementOutcome) {
       const o = lastSettlementOutcome;
+      if (o.medicalFeeTwd > 0) {
+        content.append(
+          node(
+            'div',
+            `🚑 信義區急診室職災帳單：本輪因散戶暴動重傷倒地，系統已強制市價平倉，並從戰利品錢包扣除急診醫藥與設備維修費 −NT$${o.medicalFeeTwd.toLocaleString()}（當日 KPI 判定失敗 · 累計送醫 ${careerSave.hospitalVisitsCount} 次）。`,
+            'er-fee-alert',
+          ),
+        );
+      }
       const achNames = o.newlyUnlocked.map(a => `${a.icon} ${a.name}`).join('、');
       const goalMsg = `${o.goalTitle} → ${o.goalCompleted ? `✅ 達成！領取 KPI 獎金 NT$${o.bonusTwd.toLocaleString()}` : '未達標'}`;
       const careerBox = node(
@@ -2450,6 +2659,7 @@ function restart() {
   equippedWeapon = 'none';
   raidReasonText = '';
   lastRaidEventText = '';
+  lastCoffeeHealAt = 0;
   if (mode === 'scenario' && scenarioRunner) {
     startScenario(scenarioRunner.scenario.id, activeMarket);
     return;
@@ -2619,6 +2829,15 @@ get('hud-pk').onclick=()=>openPanel('pk');
 get('btn-pk').onclick=()=>openPanel('pk');
 get('btn-menu').onclick=()=>openPanel('menu');
 get('btn-career').onclick=()=>openPanel('career');
+get('btn-map').onclick=()=>openPanel('map');
+get('hud-map').onclick=()=>openPanel('map');
+get('btn-floor-map').onclick=()=>openPanel('map');
+get('btn-taipei-map').onclick=()=>openPanel('map');
+get('btn-er-map').onclick=()=>openPanel('map');
+get('btn-iv').onclick=()=>handleInteract('iv-drip');
+get('btn-er-bill').onclick=()=>handleInteract('er-bill');
+get('btn-er-doc').onclick=()=>handleInteract('npc-doctor');
+get('btn-er-exit').onclick=()=>handleInteract('floor-door');
 
 function triggerManualBreakingEvent() {
   const now = Date.now();
@@ -2676,6 +2895,12 @@ window.addEventListener('keydown', event => {
     event.preventDefault();
     if (panel === 'pk' && dialog.open) closePanel();
     else if (!dialog.open) openPanel('pk');
+    return;
+  }
+  if (event.code === 'KeyM' && !isEditable) {
+    event.preventDefault();
+    if (panel === 'map' && dialog.open) closePanel();
+    else openPanel('map');
     return;
   }
   if (event.code === 'KeyF' && !isEditable && !dialog.open) {

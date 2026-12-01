@@ -1,8 +1,8 @@
 import type { Snapshot } from './engine.ts'
 import type { UsSession } from './sessions.ts'
 
-export type SceneId = 'floor' | 'rooftop' | 'taipei' | 'yacht' | 'park'
-export type NpcId = 'kevin' | 'ahzhe' | 'auntie' | 'kai' | 'senpai' | 'banini' | 'qingliu' | 'buffett'
+export type SceneId = 'floor' | 'rooftop' | 'taipei' | 'yacht' | 'park' | 'er'
+export type NpcId = 'kevin' | 'ahzhe' | 'auntie' | 'kai' | 'senpai' | 'banini' | 'qingliu' | 'buffett' | 'doctor'
 export type InteractId =
   | 'terminal'
   | 'woodfish'
@@ -25,6 +25,8 @@ export type InteractId =
   | 'scooter'
   | 'champagne'
   | 'cardboard'
+  | 'iv-drip'
+  | 'er-bill'
   | 'npc-kevin'
   | 'npc-ahzhe'
   | 'npc-auntie'
@@ -33,6 +35,7 @@ export type InteractId =
   | 'npc-banini'
   | 'npc-qingliu'
   | 'npc-buffett'
+  | 'npc-doctor'
 
 export interface ComedyStats {
   woodfishHits: number
@@ -45,6 +48,7 @@ export interface ComedyStats {
   shredded: number
   clawPlays: number
   bobaDrinks: number
+  knockedOut: boolean
 }
 
 export function createComedyStats(): ComedyStats {
@@ -59,6 +63,7 @@ export function createComedyStats(): ComedyStats {
     shredded: 0,
     clawPlays: 0,
     bobaDrinks: 0,
+    knockedOut: false,
   }
 }
 
@@ -433,6 +438,21 @@ export function getNpcReaction(id: NpcId, context: NpcContext): NpcState {
     }
   }
 
+  if (id === 'doctor') {
+    return {
+      id: 'doctor',
+      name: '信義急診主治 陳醫師',
+      role: '專治爆倉與折疊椅腦震盪',
+      mood: 'nagging',
+      prop: 'clipboard',
+      line: pickLine([
+        '年輕人，你這心電圖跳得比 5 倍槓桿當沖 K 線還刺激，再被散戶拿折疊椅砸一次就不用看夜盤了！',
+        '今晚信義區已經送來三個跌破 -30% 的操盤手了，健保不給付「亂攤平被打」的自費項目喔。',
+        '點滴裡幫你加了高單位維他命 B 群，出院回 42F 記得先設停損單，別把急診室當 VIP 休息室！',
+      ], variant),
+    }
+  }
+
   return {
     id: 'senpai',
     name: '43F 天台吹風前輩',
@@ -466,6 +486,16 @@ export function evaluateShiftRoast(account: Snapshot, stats: ComedyStats): Shift
     order => order.status === 'rejected' && order.reason === '可用現金不足',
   ).length
   const statsLine = `敲木魚 ${stats.woodfishHits} 次 · 灌咖啡 ${stats.coffees} 杯 · 碎掉風控手冊 ${stats.shredded} 頁`
+
+  if (stats.knockedOut) {
+    return {
+      badge: '🚑 信義急診室職災病患',
+      title: '績效跌破 -30% 就算了，人還被散戶抬進信義區急診室',
+      comment: '憤怒散戶衝進 42F 把你的鍵盤跟腦袋一起敲暈！系統已強制市價平倉所有部位，並從戰利品錢包扣除 NT$30,000 急診與設備維修費。',
+      recommendedScene: 'er',
+      statsLine,
+    }
+  }
 
   if (filledCount === 0 && account.orders.length === 0) {
     return {

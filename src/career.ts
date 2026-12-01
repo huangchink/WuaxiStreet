@@ -19,6 +19,7 @@ export type AchievementId =
   | 'park_cardboard'
   | 'millionaire'
   | 'scenario_clear'
+  | 'er_martyr'
 
 export interface UpgradeItem {
   id: UpgradeId
@@ -71,6 +72,7 @@ export interface CareerSave {
   shortProfitsCount: number
   tacoEventsSeen: number
   marginCallsCount: number
+  hospitalVisitsCount: number
   upgrades: UpgradeId[]
   achievements: AchievementId[]
   history: ShiftRecord[]
@@ -149,7 +151,10 @@ export const ACHIEVEMENT_CATALOG: readonly AchievementItem[] = [
   { id: 'park_cardboard', icon: '📦', name: '大安森林公園 VIP', desc: '單輪報酬率慘跌 <= -15% 收班去睡紙箱。' },
   { id: 'millionaire', icon: '🛥️', name: '華西街大鱷', desc: '生涯累計淨利突破新台幣 500,000 元！' },
   { id: 'scenario_clear', icon: '🎬', name: '歷史見證者', desc: '完整通關一場歷史行情劇本模式。' },
+  { id: 'er_martyr', icon: '🚑', name: '華西街職災烈士', desc: '在散戶暴動中被圍毆倒地，體驗被抬進信義區急診室。' },
 ]
+
+export const ER_MEDICAL_FEE_TWD = 30_000
 
 export function defaultCareerSave(): CareerSave {
   return {
@@ -164,6 +169,7 @@ export function defaultCareerSave(): CareerSave {
     shortProfitsCount: 0,
     tacoEventsSeen: 0,
     marginCallsCount: 0,
+    hospitalVisitsCount: 0,
     upgrades: [],
     achievements: [],
     history: [],
@@ -275,6 +281,7 @@ export interface SettlementSummaryInput {
   raidsClearedInShift: number
   marginCallsInShift: number
   scenarioCompleted: boolean
+  knockedOutInShift?: boolean
 }
 
 export interface SettlementOutcome {
@@ -284,6 +291,7 @@ export interface SettlementOutcome {
   goalTitle: string
   bonusTwd: number
   pnlTwd: number
+  medicalFeeTwd: number
 }
 
 export function recordShiftSettlement(
@@ -292,17 +300,21 @@ export function recordShiftSettlement(
 ): SettlementOutcome {
   const pnlTwd = Math.round(input.market === 'us' ? input.pnl * USD_TO_TWD : input.pnl)
   const goal = getDailyGoal(save.day)
+  const knockedOut = Boolean(input.knockedOutInShift)
 
   let goalCompleted = false
-  if (goal.id === 'return_5') goalCompleted = input.returnPct >= 5
-  else if (goal.id === 'beat_qingliu') goalCompleted = input.beatQingliu
-  else if (goal.id === 'beat_buffett') goalCompleted = input.beatBuffett
-  else goalCompleted = pnlTwd > 0 && input.marginCallsInShift === 0
+  if (!knockedOut) {
+    if (goal.id === 'return_5') goalCompleted = input.returnPct >= 5
+    else if (goal.id === 'beat_qingliu') goalCompleted = input.beatQingliu
+    else if (goal.id === 'beat_buffett') goalCompleted = input.beatBuffett
+    else goalCompleted = pnlTwd > 0 && input.marginCallsInShift === 0
+  }
 
   const bonusTwd = goalCompleted ? goal.rewardTwd : 0
+  const medicalFeeTwd = knockedOut ? ER_MEDICAL_FEE_TWD : 0
   const earnedProfitToWallet = Math.max(0, pnlTwd)
-  const nextTotalProfit = save.totalNetProfitTwd + pnlTwd
-  const nextWallet = save.walletTwd + earnedProfitToWallet + bonusTwd
+  const nextTotalProfit = save.totalNetProfitTwd + pnlTwd - medicalFeeTwd
+  const nextWallet = Math.max(0, save.walletTwd + earnedProfitToWallet + bonusTwd - medicalFeeTwd)
 
   const achSet = new Set<AchievementId>(save.achievements)
   const candidates: [AchievementId, boolean][] = [
@@ -316,6 +328,7 @@ export function recordShiftSettlement(
     ['park_cardboard', input.returnPct <= -15],
     ['millionaire', nextTotalProfit >= 500_000],
     ['scenario_clear', input.scenarioCompleted],
+    ['er_martyr', knockedOut],
   ]
 
   const newlyUnlocked: AchievementItem[] = []
@@ -331,9 +344,9 @@ export function recordShiftSettlement(
   const nextRecord: ShiftRecord = {
     day: save.day,
     market: input.market,
-    modeLabel: input.modeLabel,
+    modeLabel: knockedOut ? `${input.modeLabel} · 🚑急診` : input.modeLabel,
     returnPct: Math.round(input.returnPct * 100) / 100,
-    pnlTwd,
+    pnlTwd: pnlTwd - medicalFeeTwd,
     beatBuffett: input.beatBuffett,
     beatQingliu: input.beatQingliu,
     date: nowDate,
@@ -351,6 +364,7 @@ export function recordShiftSettlement(
     shortProfitsCount: save.shortProfitsCount + (input.hadShortProfit ? 1 : 0),
     tacoEventsSeen: save.tacoEventsSeen + input.tacoSeenCount,
     marginCallsCount: save.marginCallsCount + input.marginCallsInShift,
+    hospitalVisitsCount: (save.hospitalVisitsCount ?? 0) + (knockedOut ? 1 : 0),
     achievements: [...achSet],
     history: [nextRecord, ...save.history].slice(0, 15),
   }
@@ -362,5 +376,6 @@ export function recordShiftSettlement(
     goalTitle: goal.title,
     bonusTwd,
     pnlTwd,
+    medicalFeeTwd,
   }
 }

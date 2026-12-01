@@ -476,6 +476,49 @@ export class TradingEngine {
     return this.snapshot()
   }
 
+  forceLiquidateAndSettle(reason = '散戶暴動送醫，系統強制市價平倉', now = Date.now()): Snapshot {
+    if (this.settled) return this.snapshot()
+    this.expire(now)
+    for (const pendingOrder of this.pending) {
+      this.cancel(pendingOrder, `${reason}，未成交委託取消`)
+    }
+    for (const [symbol, qty] of Object.entries(this.positions)) {
+      if (!qty) continue
+      const tick = this.quotes[symbol]
+      if (!tick) continue
+      const absQty = Math.abs(qty)
+      const closingBuy = qty < 0
+      const total = toUnits(tick.price) * BigInt(absQty)
+      const feeUnits = scaleRateUnits(total, this.options.feeRate)
+      const taxRate = isEtfSymbol(symbol) ? this.options.etfSellTaxRate : this.options.sellTaxRate
+      const taxUnits = closingBuy ? 0n : scaleRateUnits(total, taxRate)
+
+      this.cashUnits += closingBuy ? -(total + feeUnits) : (total - feeUnits - taxUnits)
+      this.totalFeeUnits += feeUnits
+      this.totalTaxUnits += taxUnits
+      this.positions[symbol] = 0
+
+      const liqId = `er-liq-${++this.liquidationSeq}-${symbol}`
+      this.orders.set(liqId, {
+        id: liqId,
+        symbol,
+        side: closingBuy ? 'buy' : 'sell',
+        quantity: absQty,
+        orderType: 'market',
+        status: 'filled',
+        submittedAt: now,
+        fillPrice: tick.price,
+        fillTime: tick.time,
+        fee: inDollars(feeUnits),
+        tax: inDollars(taxUnits),
+        forcedLiquidation: true,
+        reason,
+      })
+    }
+    this.settled = true
+    return this.snapshot()
+  }
+
   snapshot(): Snapshot {
     let equity = this.cashUnits
     let grossExposureUnits = 0n
