@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: wuaxi-street
+    runtime: node
+    plan: free
+    branch: main
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run preview -- --host 0.0.0.0 --port "$PORT" --strictPort
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
