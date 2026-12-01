@@ -2105,6 +2105,22 @@ function handleInteract(id: InteractId) {
       openPanel('terminal');
       return;
     case 'market-board': openPanel('wall'); return;
+    case 'pit-chatter': {
+      const pitLines = [
+        '⚡ 高頻組阿豪：「NVDA 突破前高！五檔買盤全吃，市價追進 500 股！」',
+        '📞 外資組 Jessica：「倫敦盤口剛掃了兩萬張，快把台積電 ADR 價差鎖住！」',
+        '📊 期權周姐：「週選末日 Call 翻五倍啦！今晚信義區宵夜全包！」',
+        '💀 期貨大衛：「夜盤瞬間跳空 300 點……誰快幫我把網路線拔掉！」',
+        '🚀 少年股神小宇：「開盤五分鐘當沖收工！頭頂 360° 報價環整圈都綠油油太香啦！」',
+        '🛸 場內喊單強哥：「全體抬頭看 360° 環狀報價塔！半導體成交量正在爆量噴出！」',
+      ];
+      const line = pitLines[Math.floor(Math.random() * pitLines.length)]!;
+      sfx.play('talk');
+      spawnFx('👨‍💻 交易大廳盤中熱議！');
+      setWhisper(line, 7500);
+      toast(line);
+      return;
+    }
     case 'woodfish': {
       const bonus = careerSave.upgrades.includes('gold_woodfish') ? 2 : 1;
       stats.woodfishHits += bonus;

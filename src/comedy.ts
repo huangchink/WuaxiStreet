@@ -13,6 +13,7 @@ export type InteractId =
   | 'espresso'
   | 'shredder'
   | 'market-board'
+  | 'pit-chatter'
   | 'tv-news'
   | 'meme-gamble'
   | 'meme-loss'

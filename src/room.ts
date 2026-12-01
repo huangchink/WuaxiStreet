@@ -804,6 +804,10 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     [7.42, -.65, 1.15, 2.55],
     [8.45, -.65, .82, 1.6],
     [10.66, .65, 1.05, 6.4],
+    [-4.85, -9.6, 3.0, 1.75],
+    [-4.85, -6.15, 3.0, 1.75],
+    [4.85, -9.6, 3.0, 1.75],
+    [4.85, -6.15, 3.0, 1.75],
   ]) {
     const shadow = mesh(new THREE.PlaneGeometry(w, d), shadowMat, x!, .009, z!, floorGroup);
     shadow.rotation.x = -Math.PI / 2;
@@ -1031,6 +1035,10 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       if (x > -6.80 && x < -4.40 && z > 5.35 && z < 6.75) return false;
       if (x > -6.85 && x < -4.35 && z > 8.65 && z < 10.10) return false;
       if (x > 2.25 && x < 3.65 && z > -3.22 && z < -2.42) return false;
+      // 4 Island Trading Pods + 2 Standing Floor Brokers in North Pit
+      if (Math.abs(x + 4.85) < 1.52 && (Math.abs(z + 9.6) < 1.05 || Math.abs(z + 6.15) < 1.05)) return false;
+      if (Math.abs(x - 4.85) < 1.52 && (Math.abs(z + 9.6) < 1.05 || Math.abs(z + 6.15) < 1.05)) return false;
+      if (Math.hypot(x + 2.28, z + 7.55) <= .48 || Math.hypot(x - 2.28, z + 7.55) <= .48) return false;
       // Pantry espresso counter
       if (x > -11.0 && x < -9.25 && z > 1.95 && z < 3.25) return false;
       // Golden Bull Altar
@@ -1197,6 +1205,54 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       }
 
       if (world.updateNewsBroadcast(Math.floor(nowMs / 4000))) dirty = true;
+      world.updatePitTraders(raidActive);
+
+      // 360° Overhead Dual-Tier Suspended Ring Ticker rotation
+      if (!comedyState.reducedMotion) {
+        world.skyRingSpinner.rotation.y = (world.skyRingSpinner.rotation.y + dt * 0.24) % (Math.PI * 2);
+        world.skyRingCrownSpinner.rotation.y = (world.skyRingCrownSpinner.rotation.y - dt * 0.15) % (Math.PI * 2);
+      }
+
+      // 10 Bustling Pit Traders animation + smart proximity / rotating chatter bubbles
+      const spotlightIdx = Math.floor(t / 4.5) % Math.max(1, world.pitTraders.length);
+      world.pitTraders.forEach((pt, idx) => {
+        const p = t * 6.5 + pt.phase;
+        if (raidActive) {
+          pt.rig.leftArm.rotation.x = -2.2 + Math.sin(p * 1.8) * 0.35;
+          pt.rig.rightArm.rotation.x = -2.2 - Math.sin(p * 1.8) * 0.35;
+          pt.rig.head.rotation.y = Math.sin(p * 1.3) * 0.28;
+        } else if (pt.style === 'typing') {
+          pt.rig.leftArm.rotation.x = -0.78 + Math.sin(p * 2.1) * 0.22;
+          pt.rig.rightArm.rotation.x = -0.78 - Math.sin(p * 2.1) * 0.22;
+          pt.rig.head.rotation.x = 0.08 + Math.sin(p * 0.5) * 0.04;
+          pt.rig.head.rotation.y = Math.sin(p * 0.4) * 0.12;
+        } else if (pt.style === 'phone') {
+          pt.rig.rightArm.rotation.x = -1.65 + Math.sin(p * 0.9) * 0.12;
+          pt.rig.leftArm.rotation.x = -0.45 + Math.sin(p * 1.2) * 0.32;
+          pt.rig.head.rotation.y = Math.sin(p * 0.6) * 0.18;
+        } else if (pt.style === 'cheer') {
+          pt.rig.leftArm.rotation.x = -2.45 + Math.sin(p * 1.4) * 0.28;
+          pt.rig.rightArm.rotation.x = -2.45 - Math.sin(p * 1.4) * 0.28;
+          pt.rig.root.position.y = Math.abs(Math.sin(p * 1.1)) * 0.045;
+        } else if (pt.style === 'headache') {
+          pt.rig.leftArm.rotation.x = -2.05;
+          pt.rig.rightArm.rotation.x = -2.05;
+          pt.rig.head.rotation.x = 0.34 + Math.sin(p * 1.2) * 0.08;
+          pt.rig.head.rotation.y = Math.sin(p * 1.5) * 0.16;
+        } else if (pt.style === 'point-up') {
+          pt.rig.rightArm.rotation.x = -2.35 + Math.sin(p * 0.8) * 0.16;
+          pt.rig.leftArm.rotation.x = -0.3 + Math.sin(p * 0.6) * 0.14;
+          pt.rig.head.rotation.x = -0.28;
+        } else {
+          pt.rig.rightArm.rotation.x = -0.62 + Math.sin(p * 0.7) * 0.12;
+          pt.rig.leftArm.rotation.x = -0.25;
+          pt.rig.head.rotation.x = -0.18 + Math.sin(p * 0.4) * 0.08;
+        }
+        const dist = Math.hypot(camera.position.x - pt.rig.root.position.x, camera.position.z - pt.rig.root.position.z);
+        const showBubble = dist < 4.9 || idx === spotlightIdx || (raidActive && idx % 3 === 0);
+        pt.rig.bubbleMesh.visible = showBubble;
+        if (showBubble) faceBillboard(pt.rig);
+      });
 
       // Quant Kai alternating desk typing and crouching under desk
       const crouching = Math.floor(t / 8) % 3 === 2;
@@ -1371,10 +1427,15 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
 
   let latest: Record<string, Quote> = {};
   const histories: Record<string, number[]> = {};
+  let lastBoardRows: MarketRows = [];
+  let lastBoardMarket: 'us' | 'tw' = 'us';
   return {
     setMarketBoard(rows: MarketRows, market: 'us' | 'tw' = 'us') {
+      lastBoardRows = rows;
+      lastBoardMarket = market;
       paintMarketBoard(boardCanvas, rows, market);
       boardMap.needsUpdate = true;
+      world.updateSkyRing(rows, market, raidActive || Date.now() < comedyState.panicAlarmUntil);
       dirty = true;
     },
     setQuotes(quotes: Record<string, Quote>, selected: string) {
@@ -1406,7 +1467,11 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       world.updateNpcBubble(world.buffett, next.npcStates.buffett);
       world.updateNpcBubble(world.erDoctor, next.npcStates.doctor);
       world.updateNpcBubble(world.senpai, next.npcStates.senpai);
-      world.updateMarquee(next.tickerText, Date.now() < next.panicAlarmUntil);
+      const isAlarm = raidActive || Date.now() < next.panicAlarmUntil;
+      world.updateMarquee(next.tickerText, isAlarm);
+      if (lastBoardRows.length > 0) {
+        world.updateSkyRing(lastBoardRows, lastBoardMarket, isAlarm);
+      }
       world.updateRooftopSign(next.pnl < 0);
       world.updateElevatorSign(next.holidayOpen);
       world.hrDeskBox.visible = next.npcStates.kevin.mood === 'box';

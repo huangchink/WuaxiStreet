@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { getZhezheNewsItem } from './comedy.ts';
 import type { InteractId, NpcId, NpcState, SceneId } from './comedy.ts';
+import type { MarketRows } from './market-board.ts';
+import { displaySymbol } from './tw-universe.ts';
 
 export interface InteractSpot {
   id: InteractId;
@@ -83,6 +85,19 @@ export interface RaiderRig {
   hitFlashUntil: number;
 }
 
+export type PitTraderStyle = 'typing' | 'phone' | 'cheer' | 'headache' | 'point-up' | 'clipboard';
+
+export interface PitTraderRig {
+  rig: NpcRig;
+  name: string;
+  role: string;
+  normalLine: string;
+  raidLine: string;
+  style: PitTraderStyle;
+  phase: number;
+  baseY: number;
+}
+
 export interface DynamicWorldHandles {
   groups: Record<SceneId, THREE.Group>;
   spots: InteractSpot[];
@@ -100,6 +115,10 @@ export interface DynamicWorldHandles {
   buffett: NpcRig;
   erDoctor: NpcRig;
   raiders: RaiderRig[];
+  pitTraders: PitTraderRig[];
+  skyRingSpinner: THREE.Group;
+  skyRingCrownSpinner: THREE.Group;
+  skyRingAccentMat: THREE.MeshBasicMaterial;
   senpai: NpcRig;
   silentSenpai: NpcRig;
   woodfishMallet: THREE.Group;
@@ -118,6 +137,8 @@ export interface DynamicWorldHandles {
   champagneGroup: THREE.Group;
   clawHead: THREE.Group;
   updateMarquee: (text: string, alarm: boolean) => void;
+  updateSkyRing: (rows: MarketRows, market: 'us' | 'tw', alarm: boolean) => void;
+  updatePitTraders: (raidActive: boolean) => void;
   updateRooftopSign: (unlocked: boolean) => void;
   updateElevatorSign: (holidayOpen: boolean) => void;
   updateNewsBroadcast: (slot: number) => boolean;
@@ -667,18 +688,176 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     radius: 2.7,
   });
 
-  // 3D Wall LED Marquee above front window facing player desk
-  const marqueeCanvas = kit.canvasOf(1024, 112);
+  // 3D Wall LED Marquee tucked high near ceiling beam so 360° Sky Ring behind it has clear sightlines
+  const marqueeCanvas = kit.canvasOf(1024, 96);
   const marqueeMap = kit.texture(marqueeCanvas);
-  kit.box(0, 3.06, -4.57, 4.9, 0.56, 0.09, black, 0, 0, 0, floor);
+  kit.box(0, 3.38, -4.57, 4.9, 0.42, 0.08, black, 0, 0, 0, floor);
   kit.mesh(
-    new THREE.PlaneGeometry(4.74, 0.44),
+    new THREE.PlaneGeometry(4.74, 0.34),
     kit.keep(new THREE.MeshBasicMaterial({ map: marqueeMap })),
     0,
-    3.06,
-    -4.515,
+    3.38,
+    -4.52,
     floor,
   );
+
+  // =========================================================================
+  // 🛸 360° OVERHEAD SUSPENDED DUAL-TIER RING TICKER (空中 360 度環狀即時報價塔)
+  // =========================================================================
+  const ringCenterX = 0;
+  const ringCenterY = 2.66;
+  const ringCenterZ = -7.55;
+  const skyRingRoot = new THREE.Group();
+  skyRingRoot.position.set(ringCenterX, ringCenterY, ringCenterZ);
+  floor.add(skyRingRoot);
+
+  const skyRingAccentMat = kit.unlit(0x46deb8);
+  const ringFrameMat = kit.material(0x131c24, 0.42, 0.58);
+
+  // Ceiling mount collar + 4 angled steel suspension struts from ceiling (y = 3.64 -> local +0.98)
+  kit.mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.12, 16), iron, 0, 0.94, 0, skyRingRoot);
+  kit.mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.56, 16), ringFrameMat, 0, 0.32, 0, skyRingRoot);
+  for (let s = 0; s < 4; s++) {
+    const ang = (s * Math.PI) / 2 + Math.PI / 4;
+    const tx = Math.cos(ang) * 1.65;
+    const tz = Math.sin(ang) * 1.65;
+    kit.rod(Math.cos(ang) * 0.34, 0.92, Math.sin(ang) * 0.34, tx, 0.24, tz, 0.022, paleIron, skyRingRoot);
+  }
+  // Radial truss spokes connecting central hub to the 2.62m outer ticker ring
+  for (let s = 0; s < 6; s++) {
+    const ang = (s * Math.PI) / 3;
+    kit.rod(0, 0.0, 0, Math.cos(ang) * 2.56, 0.0, Math.sin(ang) * 2.56, 0.018, iron, skyRingRoot);
+  }
+
+  // Main 12-Facet Rotating 360° Ticker Ring (readable from BOTH outside 360° and inside 360°!)
+  const skyRingSpinner = new THREE.Group();
+  skyRingRoot.add(skyRingSpinner);
+
+  const RING_FACETS = 12;
+  const RING_PANEL_PAIRS = 6; // 6 unique canvases mirrored across opposite sides for instant 360° readability
+  const outerRadius = 2.70;
+  const innerRadius = 2.52;
+  const chassisRadius = 2.61;
+  const segWidth = 1.40;
+  const segHeight = 0.50;
+
+  const skyRingCanvases: HTMLCanvasElement[] = [];
+  const skyRingMaps: THREE.CanvasTexture[] = [];
+  const skyRingMats: THREE.MeshBasicMaterial[] = [];
+  for (let p = 0; p < RING_PANEL_PAIRS; p++) {
+    const c = kit.canvasOf(512, 184);
+    const m = kit.texture(c);
+    skyRingCanvases.push(c);
+    skyRingMaps.push(m);
+    skyRingMats.push(kit.keep(new THREE.MeshBasicMaterial({ map: m })));
+  }
+
+  for (let i = 0; i < RING_FACETS; i++) {
+    const theta = (i / RING_FACETS) * Math.PI * 2;
+    const sinT = Math.sin(theta);
+    const cosT = Math.cos(theta);
+    const segMat = skyRingMats[i % RING_PANEL_PAIRS]!;
+
+    // Structural dark bevel segment + upper & lower glowing neon halo trim bars
+    kit.box(
+      sinT * chassisRadius,
+      0,
+      cosT * chassisRadius,
+      segWidth + 0.05,
+      segHeight + 0.08,
+      0.16,
+      ringFrameMat,
+      theta,
+      0,
+      0,
+      skyRingSpinner,
+    );
+    kit.box(
+      sinT * (outerRadius + 0.01),
+      segHeight * 0.5 + 0.028,
+      cosT * (outerRadius + 0.01),
+      segWidth + 0.06,
+      0.026,
+      0.20,
+      skyRingAccentMat,
+      theta,
+      0,
+      0,
+      skyRingSpinner,
+    );
+    kit.box(
+      sinT * (outerRadius + 0.01),
+      -(segHeight * 0.5 + 0.028),
+      cosT * (outerRadius + 0.01),
+      segWidth + 0.06,
+      0.026,
+      0.20,
+      skyRingAccentMat,
+      theta,
+      0,
+      0,
+      skyRingSpinner,
+    );
+
+    // Outward-facing LED ticker screen (visible from all 360° around the room)
+    const outerScreen = kit.mesh(
+      new THREE.PlaneGeometry(segWidth - 0.02, segHeight - 0.02),
+      segMat,
+      sinT * outerRadius,
+      0,
+      cosT * outerRadius,
+      skyRingSpinner,
+    );
+    outerScreen.rotation.y = theta;
+
+    // Inward-facing LED ticker screen (visible when standing underneath looking up 360°)
+    const innerScreen = kit.mesh(
+      new THREE.PlaneGeometry(segWidth - 0.10, segHeight - 0.04),
+      segMat,
+      sinT * innerRadius,
+      0,
+      cosT * innerRadius,
+      skyRingSpinner,
+    );
+    innerScreen.rotation.y = theta + Math.PI;
+  }
+
+  // Upper 8-Facet Counter-Rotating Crown Ring (y = +0.44, radius = 1.72m)
+  const skyRingCrownSpinner = new THREE.Group();
+  skyRingCrownSpinner.position.set(0, 0.45, 0);
+  skyRingRoot.add(skyRingCrownSpinner);
+
+  const skyCrownCanvas = kit.canvasOf(512, 112);
+  const skyCrownMap = kit.texture(skyCrownCanvas);
+  const skyCrownMat = kit.keep(new THREE.MeshBasicMaterial({ map: skyCrownMap }));
+  const CROWN_FACETS = 8;
+  const crownRadius = 1.72;
+  const crownWidth = 1.34;
+  for (let i = 0; i < CROWN_FACETS; i++) {
+    const theta = (i / CROWN_FACETS) * Math.PI * 2;
+    const sinT = Math.sin(theta);
+    const cosT = Math.cos(theta);
+    kit.box(sinT * (crownRadius - 0.05), 0, cosT * (crownRadius - 0.05), crownWidth + 0.04, 0.30, 0.10, ringFrameMat, theta, 0, 0, skyRingCrownSpinner);
+    const crownOuter = kit.mesh(
+      new THREE.PlaneGeometry(crownWidth, 0.25),
+      skyCrownMat,
+      sinT * crownRadius,
+      0,
+      cosT * crownRadius,
+      skyRingCrownSpinner,
+    );
+    crownOuter.rotation.y = theta;
+  }
+
+  spots.push({
+    id: 'market-board',
+    label: '🛸 抬頭放大 360° 懸吊環狀報價塔',
+    scene: 'floor',
+    x: ringCenterX,
+    y: 2.1,
+    z: ringCenterZ,
+    radius: 3.6,
+  });
 
   // Desk Gag 1: Electronic Wooden Fish (-0.88, 0.85, -0.63)
   const woodfishGroup = new THREE.Group();
@@ -1425,6 +1604,264 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     radius: 2.6,
     anchor: buffett.root,
     yOffset: 1.4,
+  });
+
+  // =========================================================================
+  // 👨‍💻 4 ISLAND TRADING PODS + 10 ANIMATED FLOOR TRADERS (自營部看盤島桌與交易員大軍)
+  // =========================================================================
+  const podMonitorCanvases = [0, 1, 2, 3].map(variant => {
+    const c = kit.canvasOf(320, 192);
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#071018';
+    g.fillRect(0, 0, 320, 192);
+    g.strokeStyle = 'rgba(80, 145, 175, 0.18)';
+    g.lineWidth = 1;
+    for (let gx = 0; gx < 320; gx += 32) {
+      g.beginPath(); g.moveTo(gx, 0); g.lineTo(gx, 192); g.stroke();
+    }
+    for (let gy = 0; gy < 192; gy += 28) {
+      g.beginPath(); g.moveTo(0, gy); g.lineTo(320, gy); g.stroke();
+    }
+    // Top status bar
+    g.fillStyle = '#112231';
+    g.fillRect(0, 0, 320, 26);
+    const titles = ['HFT ORDERBOOK · L2', 'OPTIONS IV SURFACE', 'MOMENTUM K-LINE', 'MACRO FX / YIELDS'];
+    g.fillStyle = '#7bdcb5';
+    g.font = 'bold 13px "Consolas", monospace';
+    g.fillText(titles[variant]!, 10, 18);
+
+    // Candlesticks + moving average line
+    let py = 110;
+    const pts: [number, number][] = [];
+    for (let k = 0; k < 16; k++) {
+      const cx = 14 + k * 19;
+      const delta = Math.sin(k * 0.85 + variant * 1.7) * 24 + (variant % 2 === 0 ? -2.2 : 1.6);
+      const nextY = Math.max(38, Math.min(168, py + delta));
+      const up = nextY <= py;
+      g.strokeStyle = up ? '#4ef2a1' : '#ff6b6b';
+      g.fillStyle = up ? '#4ef2a1' : '#ff6b6b';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(cx, Math.min(py, nextY) - 8);
+      g.lineTo(cx, Math.max(py, nextY) + 8);
+      g.stroke();
+      g.fillRect(cx - 4, Math.min(py, nextY), 8, Math.max(4, Math.abs(nextY - py)));
+      pts.push([cx, nextY]);
+      py = nextY;
+    }
+    g.strokeStyle = '#ffd56b';
+    g.lineWidth = 2;
+    g.beginPath();
+    pts.forEach(([px, qy], idx) => (idx === 0 ? g.moveTo(px, qy) : g.lineTo(px, qy)));
+    g.stroke();
+    return kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(c) }));
+  });
+
+  const podChairMat = kit.material(0x27323a, 0.85);
+  const podConfigs = [
+    { x: -4.85, z: -9.6, label: '⚡ 高頻量化當沖組（HFT Desk）', variant: 0 },
+    { x: -4.85, z: -6.15, label: '📊 台美股期權造市組（Options Desk）', variant: 1 },
+    { x: 4.85, z: -9.6, label: '🚀 信義少年股神組（Momentum Desk）', variant: 2 },
+    { x: 4.85, z: -6.15, label: '🌐 總經外匯避險組（Macro & FX Desk）', variant: 3 },
+  ] as const;
+
+  for (const pod of podConfigs) {
+    // Double-sided island tabletop + steel legs + center power/monitor spine
+    kit.box(pod.x, 0.76, pod.z, 2.65, 0.065, 1.28, walnut, 0, 0, 0, floor);
+    kit.box(pod.x, 0.96, pod.z, 2.55, 0.36, 0.07, shell, 0, 0, 0, floor);
+    kit.box(pod.x - 1.18, 0.37, pod.z, 0.08, 0.72, 1.12, iron, 0, 0, 0, floor);
+    kit.box(pod.x + 1.18, 0.37, pod.z, 0.08, 0.72, 1.12, iron, 0, 0, 0, floor);
+
+    // 6 Dual-Sided Monitors per island pod (3 facing South +Z, 3 facing North -Z)
+    for (const sideDir of [-1, 1] as const) {
+      for (let mIdx = -1; mIdx <= 1; mIdx++) {
+        const mx = pod.x + mIdx * 0.78;
+        const mz = pod.z + sideDir * 0.14;
+        kit.box(mx, 1.13, mz, 0.68, 0.40, 0.04, shell, 0, 0, 0, floor);
+        const screen = kit.mesh(
+          new THREE.PlaneGeometry(0.62, 0.35),
+          podMonitorCanvases[(pod.variant + Math.abs(mIdx) + (sideDir > 0 ? 1 : 0)) % podMonitorCanvases.length]!,
+          mx,
+          1.13,
+          mz + sideDir * 0.024,
+          floor,
+        );
+        if (sideDir < 0) screen.rotation.y = Math.PI;
+      }
+      // Keyboards + energy drink cans + rolling desk chairs on both sides
+      for (const seatOffset of [-0.62, 0.62]) {
+        kit.box(pod.x + seatOffset, 0.805, pod.z + sideDir * 0.42, 0.38, 0.02, 0.14, black, 0, 0, 0, floor);
+      }
+      kit.mesh(
+        new THREE.CylinderGeometry(0.032, 0.032, 0.11, 8),
+        kit.material(sideDir > 0 ? 0x3ad195 : 0xd9534f, 0.35, 0.5),
+        pod.x + sideDir * 0.98,
+        0.85,
+        pod.z + sideDir * 0.36,
+        floor,
+      );
+      // Low-profile office chair behind trader position
+      const chairX = pod.x + (sideDir > 0 ? -0.62 : 0.62);
+      const chairZ = pod.z + sideDir * 0.96;
+      kit.box(chairX, 0.46, chairZ, 0.46, 0.08, 0.44, podChairMat, 0, 0, 0, floor);
+      kit.box(chairX, 0.74, chairZ + sideDir * 0.20, 0.44, 0.48, 0.07, podChairMat, 0, 0, 0, floor);
+      kit.rod(chairX, 0.06, chairZ, chairX, 0.44, chairZ, 0.03, iron, floor);
+    }
+
+    spots.push({
+      id: 'pit-chatter',
+      label: `👨‍💻 偷聽${pod.label}盤中喊單`,
+      scene: 'floor',
+      x: pod.x,
+      y: 1.25,
+      z: pod.z,
+      radius: 2.9,
+    });
+  }
+
+  // 10 Bustling Floor Traders (8 around the 4 Island Pods + 2 Wall-Street-Vest Floor Brokers under the 360° Ring!)
+  const pitSpecs: Array<{
+    name: string;
+    role: string;
+    x: number;
+    z: number;
+    ry: number;
+    shirt: number;
+    pants: number;
+    hair: number;
+    tie?: number;
+    glasses?: boolean;
+    vestColor?: number;
+    prop?: NpcState['prop'];
+    style: PitTraderStyle;
+    normalLine: string;
+    raidLine: string;
+  }> = [
+    {
+      name: '高頻沖仔 阿豪',
+      role: '毫秒級閃電當沖',
+      x: -5.47, z: -8.82, ry: Math.PI,
+      shirt: 0xdbe6f0, pants: 0x1e2630, hair: 0x1c1e22, tie: 0x2b6cb0, glasses: true,
+      style: 'typing',
+      normalLine: 'NVDA 突破前高！五檔買盤全吃，市價追進 500 股！',
+      raidLine: '靠北散戶衝進來了！先把我的雙螢幕保護好！！',
+    },
+    {
+      name: '外資交易員 Jessica',
+      role: '倫敦紐約跨市套利',
+      x: -4.22, z: -10.38, ry: 0,
+      shirt: 0x314e68, pants: 0x1a2028, hair: 0x3b261d, prop: 'phone',
+      style: 'phone',
+      normalLine: '喂！倫敦盤口剛掃了兩萬張，快把台積電 ADR 價差鎖住！',
+      raidLine: 'Security!! 為什麼樓下散戶拿著折疊椅衝進 42 樓？！',
+    },
+    {
+      name: '選擇權周姐',
+      role: '末日輪買方殺手',
+      x: -5.47, z: -5.38, ry: Math.PI,
+      shirt: 0x6b3fa0, pants: 0x1f242b, hair: 0x241c18, glasses: true,
+      style: 'typing',
+      normalLine: '週選末日 Call 翻五倍啦！隱波噴爆，今晚信義區我請客！',
+      raidLine: '別砸我的報價機！我手上的選擇權還沒平倉啊！！',
+    },
+    {
+      name: '期貨爆倉哥 大衛',
+      role: '夜盤滿倉反指標',
+      x: -4.22, z: -6.92, ry: 0,
+      shirt: 0xd8dde2, pants: 0x252c34, hair: 0x2b2927, tie: 0xb8322c,
+      style: 'headache',
+      normalLine: '完了完了……夜盤瞬間跳空 300 點，誰快幫我把網路線拔掉！',
+      raidLine: '大哥別打我！我自己也賠破三成準備去睡大安森林公園了！',
+    },
+    {
+      name: '信義少年股神 小宇',
+      role: '五倍槓桿動能派',
+      x: 4.22, z: -8.82, ry: Math.PI,
+      shirt: 0x226656, pants: 0x1c2228, hair: 0x382a1e, prop: 'can',
+      style: 'cheer',
+      normalLine: '開盤五分鐘當沖收工！這根紅 K 太香啦，訂大稻埕遊艇囉！',
+      raidLine: '救命啊！剛剛在群組曬對帳單被套牢散戶認出來了！！',
+    },
+    {
+      name: '隔日沖凱哥',
+      role: '鎖漲停大戶分點',
+      x: 5.47, z: -10.38, ry: 0,
+      shirt: 0x2b3642, pants: 0x171c22, hair: 0x181a1d, tie: 0xd4a034,
+      style: 'typing',
+      normalLine: '漲停板還有三千張買單！尾盤全部給它敲進去鎖死，明天開高倒貨！',
+      raidLine: '不是我倒貨的啦！去打隔壁凱基台北不要打我！！',
+    },
+    {
+      name: '總經分析師 Allen',
+      role: '聯準會與 TACO 觀測員',
+      x: 4.22, z: -5.38, ry: Math.PI,
+      shirt: 0xe6ecf2, pants: 0x202832, hair: 0x2b2623, tie: 0x38786a, glasses: true, prop: 'clipboard',
+      style: 'clipboard',
+      normalLine: '川普剛剛又發推了！快看頭頂 360° 環狀看板，美債殖利率在狂跳！',
+      raidLine: '這不在總經模型預測範圍內啊！快拿鎮暴手槍支援！',
+    },
+    {
+      name: '避險基金 Chloe',
+      role: '亞太半導體對沖',
+      x: 5.47, z: -6.92, ry: 0,
+      shirt: 0x8c3b52, pants: 0x1d2229, hair: 0x2d1e18, prop: 'phone',
+      style: 'phone',
+      normalLine: '日圓急升！外資熱錢正在瘋狂湧入費半跟台積電，快加碼多單！',
+      raidLine: '喂警察局嗎？！信義區 42 樓交易室發生散戶暴動啦！',
+    },
+    {
+      name: '場內喊單員 強哥',
+      role: 'NYSE 藍背心老將',
+      x: -2.28, z: -7.55, ry: 0.62,
+      shirt: 0xf0f4f8, pants: 0x1d242c, hair: 0x3a3d42, vestColor: 0x1d63b8,
+      style: 'point-up',
+      normalLine: '全體抬頭看 360° 環狀報價塔！科技權值股成交量正在爆量噴出！',
+      raidLine: '防線失守啦！拿西瓜刀守住中央環狀報價塔！！',
+    },
+    {
+      name: '風控巡場員 雅婷',
+      role: '交易大廳維持率稽核',
+      x: 2.28, z: -7.55, ry: -0.62,
+      shirt: 0xf0f4f8, pants: 0x1d242c, hair: 0x281f1b, glasses: true, vestColor: 0xb8332a, prop: 'clipboard',
+      style: 'clipboard',
+      normalLine: '頭頂 360° 看板即時連線中！請各組嚴格控管 5 倍槓桿維持率！',
+      raidLine: '警報！跌破 -30% 暴動線！所有交易員退後保護主機！',
+    },
+  ];
+
+  const pitTraders: PitTraderRig[] = pitSpecs.map((spec, idx) => {
+    const rig = createNpcRig(kit, floor, 'ahzhe', {
+      shirt: spec.shirt,
+      pants: spec.pants,
+      skin: 0xe6be9e,
+      hair: spec.hair,
+      glasses: spec.glasses,
+      tie: spec.tie,
+    });
+    if (spec.vestColor !== undefined) {
+      // Classic Wall Street / NYSE colored floor-trader vest!
+      kit.box(0, 1.0, 0, 0.405, 0.54, 0.235, kit.material(spec.vestColor, 0.65), 0, 0, 0, rig.root);
+    }
+    if (spec.prop && rig.props[spec.prop]) {
+      rig.props[spec.prop]!.visible = true;
+    }
+    // Sleek compact speech card above pit traders (only shown when player walks close!)
+    rig.bubbleMesh.scale.set(0.76, 0.76, 1);
+    rig.bubbleMesh.position.y = 1.94;
+    rig.bubbleMesh.visible = false;
+    rig.root.position.set(spec.x, 0, spec.z);
+    rig.root.rotation.y = spec.ry;
+
+    return {
+      rig,
+      name: spec.name,
+      role: spec.role,
+      normalLine: spec.normalLine,
+      raidLine: spec.raidLine,
+      style: spec.style,
+      phase: idx * 1.17,
+      baseY: 0,
+    };
   });
 
   // Pre-allocated Pool of 6 Angry Retail Raiders (spawned on -30% breach inside 'floor')
@@ -2262,6 +2699,109 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     marqueeMap.needsUpdate = true;
   }
 
+  let lastSkyRingKey = '';
+  function updateSkyRing(rows: MarketRows, market: 'us' | 'tw', alarm: boolean): void {
+    const summarySig = rows.slice(0, 12).map(r => `${r.symbol}:${r.value}:${r.percent}`).join('|');
+    const key = `${market}|${alarm ? 1 : 0}|${summarySig}`;
+    if (key === lastSkyRingKey) return;
+    lastSkyRingKey = key;
+
+    skyRingAccentMat.color.setHex(alarm ? 0xff3b30 : market === 'tw' ? 0xff9f5a : 0x46deb8);
+
+    // Paint upper 8-facet Crown Ring
+    paintSignCanvas(
+      skyCrownCanvas,
+      alarm
+        ? '🚨 EMERGENCY RIOT / PANIC ALERT · 42F 🚨'
+        : market === 'tw'
+          ? '🇹🇼 HUAXI 42F · 台股 360° 環狀即時報價塔'
+          : '🇺🇸 HUAXI 42F · 美股 360° 環狀即時報價塔',
+      alarm
+        ? '全場交易員進入最高警戒 · 注意散戶衝擊與斷頭維持率'
+        : market === 'tw'
+          ? 'TWSE / TPEX LIVE STREAM · 紅漲綠跌即時連線中'
+          : 'NYSE / NASDAQ 24H LIVE · 綠漲紅跌即時連線中',
+      alarm ? '#ff6b63' : '#ffd56b',
+      alarm ? '#2c0b0e' : '#0b1520',
+    );
+    skyCrownMap.needsUpdate = true;
+
+    // Paint 6 dual-ticker panels (12 live tickers across the 360° ring)
+    const upColor = market === 'tw' ? '#ff6b66' : '#4ef2a1';
+    const downColor = market === 'tw' ? '#5ce0a0' : '#ff756b';
+    const borderStroke = alarm ? '#ff4d45' : market === 'tw' ? '#ff9f5a' : '#46deb8';
+
+    for (let p = 0; p < RING_PANEL_PAIRS; p++) {
+      const canvas = skyRingCanvases[p]!;
+      const g = canvas.getContext('2d')!;
+      const w = canvas.width;
+      const h = canvas.height;
+
+      g.fillStyle = alarm ? '#1e090c' : '#07111a';
+      g.fillRect(0, 0, w, h);
+      g.fillStyle = borderStroke;
+      g.fillRect(0, 0, w, 5);
+      g.fillRect(0, h - 5, w, 5);
+      g.strokeStyle = 'rgba(130, 175, 200, 0.25)';
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(w * 0.5, 14);
+      g.lineTo(w * 0.5, h - 14);
+      g.stroke();
+
+      for (let slot = 0; slot < 2; slot++) {
+        const row = rows[(p * 2 + slot) % Math.max(1, rows.length)];
+        const x0 = slot * (w * 0.5) + 16;
+        if (!row) continue;
+
+        const label = market === 'tw'
+          ? (row.symbol.startsWith('^') ? row.name : `${displaySymbol(row.symbol)} ${row.name}`.slice(0, 9))
+          : (row.symbol.startsWith('^') ? row.name : row.symbol);
+        const tone = row.up ? upColor : downColor;
+        const arrow = row.up ? '▲' : '▼';
+
+        g.fillStyle = '#d9e7f2';
+        g.font = 'bold 24px "Microsoft JhengHei", "Segoe UI", sans-serif';
+        g.fillText(label, x0, 46);
+
+        g.fillStyle = '#ffffff';
+        g.font = 'bold 36px "Consolas", "Segoe UI", monospace';
+        g.fillText(row.value.replace(' 點', ''), x0, 102);
+
+        // Colored pill for % change
+        g.fillStyle = row.up
+          ? (market === 'tw' ? 'rgba(215, 58, 52, 0.28)' : 'rgba(46, 184, 120, 0.26)')
+          : (market === 'tw' ? 'rgba(46, 184, 120, 0.26)' : 'rgba(215, 58, 52, 0.28)');
+        g.fillRect(x0, 118, 212, 42);
+        g.strokeStyle = tone;
+        g.lineWidth = 2;
+        g.strokeRect(x0, 118, 212, 42);
+
+        g.fillStyle = tone;
+        g.font = 'bold 24px "Consolas", monospace';
+        g.fillText(`${arrow} ${row.percent}`, x0 + 12, 147);
+      }
+      skyRingMaps[p]!.needsUpdate = true;
+    }
+  }
+
+  let lastPitRaidState: boolean | undefined;
+  function updatePitTraders(raidActive: boolean): void {
+    if (raidActive === lastPitRaidState) return;
+    lastPitRaidState = raidActive;
+    for (const trader of pitTraders) {
+      paintNpcBubbleCanvas(trader.rig.bubbleCanvas, {
+        id: 'ahzhe',
+        name: trader.name,
+        role: trader.role,
+        mood: raidActive ? 'panic' : trader.style === 'cheer' ? 'happy' : trader.style === 'headache' ? 'panic' : 'neutral',
+        prop: 'clipboard',
+        line: raidActive ? trader.raidLine : trader.normalLine,
+      });
+      trader.rig.bubbleMap.needsUpdate = true;
+    }
+  }
+
   let lastRooftopState: boolean | undefined;
   function updateRooftopSign(unlocked: boolean): void {
     if (unlocked === lastRooftopState) return;
@@ -2380,6 +2920,7 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
   }
 
   updateMarquee('按 E 使用終端、敲木魚、擲硬幣或逛台北！', false);
+  updatePitTraders(false);
   updateRooftopSign(false);
   updateElevatorSign(false);
   updateNewsBroadcast(0);
@@ -2411,6 +2952,10 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     buffett,
     erDoctor,
     raiders,
+    pitTraders,
+    skyRingSpinner,
+    skyRingCrownSpinner,
+    skyRingAccentMat,
     senpai,
     silentSenpai,
     woodfishMallet,
@@ -2429,6 +2974,8 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     champagneGroup,
     clawHead,
     updateMarquee,
+    updateSkyRing,
+    updatePitTraders,
     updateRooftopSign,
     updateElevatorSign,
     updateNewsBroadcast,
