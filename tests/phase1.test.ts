@@ -2,6 +2,9 @@ import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import { TradingEngine, buildCandles, computeMa, holdingStats, isEtfSymbol } from '../src/engine.ts'
 import { EventDirector, ScenarioRunner, getEventImpactPct, getMarketEvent } from '../src/events.ts'
+import { TW_MONITOR_SYMBOLS, US_MONITOR_SYMBOLS, resolveMonitorTickers } from '../src/market-board.ts'
+import { getInstrument } from '../src/universe.ts'
+import { getTwInstrument } from '../src/tw-universe.ts'
 import {
   CAREER_STORAGE_KEY,
   buyUpgrade,
@@ -192,4 +195,25 @@ test('生涯存檔讀寫、升級商店扣款、KPI 獎金與成就解鎖正確�
   const reloaded = loadCareer(storage)
   assert.equal(reloaded.day, 2)
   assert.ok(reloaded.upgrades.includes('margin_5x'))
+})
+
+test('桌面 9 螢幕同時涵蓋 AAPL/MSFT/NVDA 與 MU/TSM/GOOG/GEV/KO/AVGO，並支援自選股置中切換', () => {
+  assert.equal(US_MONITOR_SYMBOLS.length, 9)
+  assert.equal(new Set(US_MONITOR_SYMBOLS).size, 9)
+  for (const sym of ['AAPL', 'MSFT', 'NVDA', 'MU', 'TSM', 'GOOG', 'GEV', 'KO', 'AVGO']) {
+    assert.ok(US_MONITOR_SYMBOLS.includes(sym as typeof US_MONITOR_SYMBOLS[number]), `Missing ${sym}`)
+    assert.ok(getInstrument(sym), `Instrument ${sym} missing from US catalog`)
+  }
+
+  assert.equal(TW_MONITOR_SYMBOLS.length, 9)
+  assert.equal(new Set(TW_MONITOR_SYMBOLS).size, 9)
+  for (const sym of TW_MONITOR_SYMBOLS) {
+    assert.ok(getTwInstrument(sym), `Instrument ${sym} missing from TW catalog`)
+  }
+
+  // 選中 9 檔內標的時，9 台螢幕各自固定不重複；選中第 10 檔時置中顯示於中央第 5 台 (slot 4)
+  assert.deepEqual(resolveMonitorTickers(US_MONITOR_SYMBOLS, 'MU'), [...US_MONITOR_SYMBOLS])
+  const withCustom = resolveMonitorTickers(US_MONITOR_SYMBOLS, 'GME')
+  assert.equal(withCustom.length, 9)
+  assert.equal(withCustom[4], 'GME')
 })

@@ -249,7 +249,7 @@ export function quoteReader({ request = fetch, clock = Date.now, ttlMs = 3500 } 
           .map(s => (typeof s === 'string' ? s.trim().toUpperCase() : ''))
           .filter(s => /^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(s) || ['^GSPC', '^IXIC', '^SOX', '^TWII'].includes(s))
       : [];
-    const requested = [...new Set([...baseSymbols, ...extras])].slice(0, 48);
+    const requested = [...new Set([...baseSymbols, ...extras])].slice(0, 60);
     const now = clock();
     const sessionInfo = market === 'tw' ? classifyTwSession(now) : classifyUsSession(now);
     const allFresh = requested.every(symbol => {

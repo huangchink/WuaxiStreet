@@ -41,10 +41,10 @@ export interface MarketEvent {
 }
 
 const TECH_SYMBOLS = new Set([
-  'AAPL', 'MSFT', 'NVDA', 'GOOGL', 'AMZN', 'META', 'AVGO', 'TSM', 'TSLA', 'SMCI', 'PLTR', 'QQQ',
+  'AAPL', 'MSFT', 'NVDA', 'GOOG', 'GOOGL', 'AMZN', 'META', 'AVGO', 'MU', 'TSM', 'TSLA', 'SMCI', 'PLTR', 'QQQ',
   '2330.TW', '2317.TW', '2454.TW', '2308.TW', '2382.TW', '3231.TW', '3711.TW', '3661.TW', '3035.TW',
 ])
-const ENERGY_SHIPPING_SYMBOLS = new Set(['CVX', 'OXY', '2603.TW', '2609.TW', '2615.TW'])
+const ENERGY_SHIPPING_SYMBOLS = new Set(['CVX', 'OXY', 'GEV', '2603.TW', '2609.TW', '2615.TW'])
 const MEME_SYMBOLS = new Set(['GME', 'AMC', 'MSTR', 'SMCI', 'CVNA', 'MARA', 'RIOT', 'IONQ', 'SOUN', '2327.TW', '2603.TW', '3231.TW', '2498.TW'])
 const FINANCIAL_SYMBOLS = new Set(['AXP', 'BAC', 'JPM', 'MCO', 'CB', '2881.TW', '2882.TW', '2886.TW', '2891.TW', '2884.TW'])
 const TW_ETF_SYMBOLS = new Set(['0050.TW', '00713.TW', '0056.TW', '00878.TW', '00919.TW', '006208.TW'])

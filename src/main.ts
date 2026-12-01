@@ -1,4 +1,6 @@
 import {
+  TW_MONITOR_SYMBOLS,
+  US_MONITOR_SYMBOLS,
   boardGroups,
   boardSymbols,
   marketRows,
@@ -239,6 +241,7 @@ let lastAnnouncedEventAt = 0;
 const activeEngine = () => autoEngines[activeMarket];
 const activeSession = () => sessionsByMarket[activeMarket];
 const activeCoreSymbols = (): readonly string[] => activeMarket === 'tw' ? TW_POPULAR_SYMBOLS : SYMBOLS;
+const activeMonitorSymbols = (): readonly string[] => activeMarket === 'tw' ? TW_MONITOR_SYMBOLS : US_MONITOR_SYMBOLS;
 const activeBoardSymbols = (): readonly string[] => activeMarket === 'tw' ? twBoardSymbols : boardSymbols;
 const activeBoardGroups = (): readonly string[] => activeMarket === 'tw' ? twBoardGroups : boardGroups;
 const classifyForMarket = (m: MarketMode, now: number): SessionInfo =>
@@ -271,10 +274,12 @@ const rivalLeagues: Record<MarketMode, RivalLeague> = {
 const activeLeague = () => rivalLeagues[activeMarket];
 const subscribedSymbols = new Set<SymbolId>([
   ...POPULAR_SYMBOLS,
+  ...US_MONITOR_SYMBOLS,
   ...TOP_10_ETFS.map(e => e.symbol),
   'AXP', 'KO', 'BAC', 'CVX', 'OXY', 'MCO', 'CB', 'KHC', 'DVA',
   'GME', 'AMC', 'MSTR', 'SMCI', 'CVNA', 'MARA', 'PLTR', 'TSLA',
   ...TW_POPULAR_SYMBOLS,
+  ...TW_MONITOR_SYMBOLS,
   '0056.TW', '00878.TW', '00919.TW',
   ...rivalLeagues.tw.getWatchedSymbols(),
 ]);
@@ -484,18 +489,20 @@ async function pollQuotes() {
     const engineSnap = autoEngines[targetMarket].snapshot();
     const leagueSymbols = rivalLeagues[targetMarket].getWatchedSymbols();
     const targetBoardSymbols = targetMarket === 'tw' ? twBoardSymbols : boardSymbols;
+    const targetMonitorSymbols = targetMarket === 'tw' ? TW_MONITOR_SYMBOLS : US_MONITOR_SYMBOLS;
     const marketSubs = Array.from(subscribedSymbols).filter(s =>
       targetMarket === 'tw' ? isTwSymbol(s) : !isTwSymbol(s),
     );
     const extra = Array.from(
       new Set<string>([
         selectedStockByMarket[targetMarket],
+        ...targetMonitorSymbols,
         ...targetBoardSymbols,
         ...leagueSymbols,
         ...heldSymbols(engineSnap),
         ...marketSubs,
       ]),
-    ).slice(0, 48);
+    ).slice(0, 56);
     const params = new URLSearchParams();
     params.set('market', targetMarket);
     if (extra.length) params.set('symbols', extra.join(','));
@@ -1185,7 +1192,7 @@ function render() {
   renderWatchRows();
   const quotes: Record<string, NonNullable<ReturnType<typeof displayedQuote>>> = {};
   let last = 0;
-  for (const symbol of new Set<string>([...activeCoreSymbols(), stock, ...visibleWatchSymbols, ...heldSymbols(account)])) {
+  for (const symbol of new Set<string>([...activeCoreSymbols(), ...activeMonitorSymbols(), stock, ...visibleWatchSymbols, ...heldSymbols(account)])) {
     const quote = displayedQuote(account, symbol);
     if (quote) {
       quotes[symbol] = quote;
@@ -1331,6 +1338,7 @@ function startScenario(scenarioId: ScenarioId, market: MarketMode = activeMarket
   eng.setMarket('open', now);
   const seedSyms = new Set<string>([
     ...activeCoreSymbols(),
+    ...activeMonitorSymbols(),
     ...activeBoardSymbols(),
     ...rivalLeagues[market].getWatchedSymbols(),
     stock,
@@ -2558,7 +2566,7 @@ function switchMode(next: Mode) {
         const eng = activeEngine();
         const now = Date.now();
         eng.setMarket('open', now);
-        for (const sym of [...activeCoreSymbols(), stock, ...heldSymbols(eng.snapshot()), ...activeLeague().getWatchedSymbols()]) {
+        for (const sym of [...activeCoreSymbols(), ...activeMonitorSymbols(), stock, ...heldSymbols(eng.snapshot()), ...activeLeague().getWatchedSymbols()]) {
           ensureAutoSeededSymbol(sym, now);
         }
       }
@@ -2750,6 +2758,7 @@ function runScenarioTick(now: number) {
 
   const syms = Array.from(new Set<string>([
     ...activeCoreSymbols(),
+    ...activeMonitorSymbols(),
     ...activeBoardSymbols(),
     stock,
     ...heldSymbols(engine.snapshot()),
@@ -2826,6 +2835,7 @@ window.setInterval(()=>{
       engine.setMarket('open', tickTime);
       const syms = new Set<SymbolId>([
         ...activeCoreSymbols(),
+        ...activeMonitorSymbols(),
         ...activeBoardSymbols(),
         stock,
         ...heldSymbols(engine.snapshot()),

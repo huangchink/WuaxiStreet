@@ -1,5 +1,11 @@
-import { paintMarketBoard, type MarketRows } from './market-board.ts';
-import { displaySymbol, isTwSymbol } from './tw-universe.ts';
+import {
+  TW_MONITOR_SYMBOLS,
+  US_MONITOR_SYMBOLS,
+  paintMarketBoard,
+  resolveMonitorTickers,
+  type MarketRows,
+} from './market-board.ts';
+import { displaySymbol, getTwInstrument, isTwSymbol } from './tw-universe.ts';
 import * as THREE from 'three';
 import type { InteractId, NpcId, NpcState, SceneId } from './comedy.ts';
 import { buildComedyWorlds, paintRaiderBubble } from './world.ts';
@@ -26,6 +32,7 @@ export interface AttackOutcome {
 
 type Quote = {
   price: number;
+  change?: number;
   time: number;
   history?: number[];
   source?: string;
@@ -58,8 +65,6 @@ type RoomHooks = {
   onRaidEvent?: (event: RaidEvent) => void;
 };
 
-const symbols = ['AAPL', 'MSFT', 'NVDA'];
-const twMonitorSymbols = ['2330.TW', '0050.TW', '00713.TW'];
 const etClock = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
 });
@@ -266,38 +271,90 @@ function plot(g: CanvasRenderingContext2D, prices: number[], x: number, y: numbe
 function paintDisplay(canvas: HTMLCanvasElement, slot: number, quotes: Record<string, Quote>, histories: Record<string, number[]>, selected: string) {
   const g = canvas.getContext('2d')!;
   const isTwMode = isTwSymbol(selected);
-  const pool = isTwMode ? twMonitorSymbols : symbols;
-  const color = slot === 0 ? '#80becf' : slot === 2 ? '#9fcab8' : '#88ecc9';
-  const ticker = slot === 1 ? selected : pool.filter(s => s !== selected)[slot === 0 ? 0 : 1] || selected;
-  const shownTicker = displaySymbol(ticker);
+  const tickers = resolveMonitorTickers(isTwMode ? TW_MONITOR_SYMBOLS : US_MONITOR_SYMBOLS, selected);
+  const ticker = tickers[slot] ?? selected;
+  const isSelected = ticker === selected;
   const tw = isTwSymbol(ticker);
+  const twInfo = tw ? getTwInstrument(ticker) : undefined;
+  const shownTicker = tw && twInfo && twInfo.kind === 'stock'
+    ? `${displaySymbol(ticker)} ${twInfo.name}`
+    : displaySymbol(ticker);
   const q = quotes[ticker];
+  const color = isSelected ? '#ffb86d' : (slot % 3 === 0 ? '#80becf' : slot % 3 === 2 ? '#9fcab8' : '#88ecc9');
+
+  const pct = q?.change;
+  const hasPct = pct !== undefined && Number.isFinite(pct);
+  const pctStr = hasPct ? (pct! >= 0 ? '+' : '−') + Math.abs(pct!).toFixed(2) + '%' : '—';
+  // 台股紅漲綠跌，美股綠漲紅跌
+  const upTone = tw ? '#ff8278' : '#6fe6b2';
+  const downTone = tw ? '#6fe6b2' : '#ff8278';
+  const pctColor = !hasPct ? '#9cb2bd' : pct! >= 0 ? upTone : downTone;
+  const pctBg = !hasPct
+    ? '#162833'
+    : (tw ? (pct! >= 0 ? '#4e1d1e' : '#133c2e') : (pct! >= 0 ? '#133c2e' : '#4e1d1e'));
+  const chartColor = hasPct ? pctColor : color;
+
   const {width: w, height: h} = canvas;
   g.fillStyle = '#0a151c'; g.fillRect(0, 0, w, h);
-  g.fillStyle = '#132630'; g.fillRect(0, 0, w, 30);
-  g.fillStyle = color; g.fillRect(0, 0, 5, 30);
-  const label = (str: string, x: number, y: number, size: number, ink: string, bold = false) => {
-    g.fillStyle = ink; g.font = (bold ? 'bold ' : '') + size + 'px Consolas, monospace'; g.fillText(str, x, y);
+  g.fillStyle = isSelected ? '#1d2d36' : '#132630'; g.fillRect(0, 0, w, 30);
+  g.fillStyle = color; g.fillRect(0, 0, 6, 30);
+
+  const label = (str: string, x: number, y: number, size: number, ink: string, bold = false, right = false) => {
+    g.textAlign = right ? 'right' : 'left';
+    g.fillStyle = ink;
+    g.font = (bold ? 'bold ' : '') + size + 'px Consolas, "Microsoft JhengHei", monospace';
+    g.fillText(str, x, y);
+    g.textAlign = 'left';
   };
-  label(q?.referenceOnly ? 'HX  /  REGULAR SESSION CLOSE' : 'HX  /  EQUITIES', 15, 20, 14, '#cde5e9', true);
-  label(tw ? 'TW  /  TWD' : 'US  /  USD', w - 90, 20, 13, color);
+
+  label(
+    (q?.referenceOnly ? 'HX / SESSION CLOSE' : 'HX / EQUITIES') + (isSelected ? '  ★ FOCUS' : ''),
+    15, 20, 14, isSelected ? '#ffd7a8' : '#cde5e9', true,
+  );
+  label(tw ? 'TW / TWD' : 'US / USD', w - 16, 20, 13, color, false, true);
+
   if (q?.referenceOnly) {
-    label(shownTicker, 26, 112, 64, '#e7f3f2', true);
-    label((tw ? 'NT$' : '$') + q.price.toFixed(2), 24, 230, 68, color, true);
-    if (q.history && q.history.length > 1) plot(g, q.history, 350, 78, w - 380, 150, color);
-    label((q.marketDate || 'DATE UNAVAILABLE') + (tw ? '   /   TAIPEI TIME' : '   /   US EASTERN'), 26, 293, 25, '#c1d3da');
+    label(shownTicker, 24, 94, 46, '#e7f3f2', true);
+    label((tw ? 'NT$' : '$') + q.price.toFixed(2), 24, 168, 52, '#f3fbf9', true);
+    if (hasPct) {
+      g.font = 'bold 34px Consolas, monospace';
+      const bw = g.measureText(pctStr).width + 26;
+      g.fillStyle = pctBg; g.fillRect(24, 188, bw, 46);
+      g.strokeStyle = pctColor; g.lineWidth = 1.5; g.strokeRect(24, 188, bw, 46);
+      label(pctStr, 37, 222, 34, pctColor, true);
+    } else {
+      label('CHG —', 24, 220, 28, '#94a8b4', true);
+    }
+    if (q.history && q.history.length > 1) plot(g, q.history, 360, 68, w - 384, 176, chartColor);
+    label((q.marketDate || 'DATE UNAVAILABLE') + (tw ? '  /  TAIPEI' : '  /  US EASTERN'), 24, 298, 22, '#c1d3da');
     g.fillStyle = '#20343f'; g.fillRect(0, h - 48, w, 1);
-    label(q.source || (tw ? 'TW EQUITIES' : 'US EQUITIES'), 26, h - 21, 14, color);
-    label('CLOSING PRICE', w - 133, h - 21, 14, '#b9c9cd');
+    label(q.source || (tw ? 'TW EQUITIES' : 'US EQUITIES'), 24, h - 21, 14, color);
+    label('CLOSING PRICE', w - 20, h - 21, 14, '#b9c9cd', false, true);
     return;
   }
-  label(shownTicker, 18, 78, 39, '#e7f3f2', true);
-  label(q ? (tw ? 'NT$' : '$') + q.price.toFixed(2) : '—', 18, 116, 33, color);
-  label(q ? (tw ? tpeClock.format(q.time) + ' TPE' : etClock.format(q.time) + ' ET') : 'AWAITING TAPE', w - 135, 110, 14, '#94a8b4');
-  plot(g, (q && histories[ticker]) || [], 18, 136, w - 36, h - 200, color);
+
+  label(shownTicker, 18, 74, tw ? 34 : 38, '#eef7f6', true);
+  label(
+    q ? (tw ? tpeClock.format(q.time) + ' TPE' : etClock.format(q.time) + ' ET') : 'AWAITING TAPE',
+    w - 18, 70, 15, '#94aab6', false, true,
+  );
+  label(q ? (tw ? 'NT$' : '$') + q.price.toFixed(2) : '—', 18, 120, 34, '#f3fbf9', true);
+
+  // 右側醒目今日漲跌 % 數膠囊標籤
+  g.font = 'bold 30px Consolas, monospace';
+  const badgeText = hasPct ? pctStr : '0.00%';
+  const bw = Math.max(126, g.measureText(hasPct ? pctStr : badgeText).width + 26);
+  g.fillStyle = pctBg;
+  g.fillRect(w - 18 - bw, 87, bw, 42);
+  g.strokeStyle = pctColor;
+  g.lineWidth = 1.5;
+  g.strokeRect(w - 18 - bw, 87, bw, 42);
+  label(pctStr, w - 31, 118, 30, pctColor, true, true);
+
+  plot(g, (q && histories[ticker]) || [], 18, 142, w - 36, h - 202, chartColor);
   g.fillStyle = '#20343f'; g.fillRect(0, h - 48, w, 1);
   label(q?.source || 'AWAITING DATA', 18, h - 21, 14, color);
-  if (q) label(q.source === 'SIMULATION' ? 'SIMULATED TRADE' : 'LAST TRADE', w - 145, h - 21, 13, '#8ba0ab');
+  if (q) label('TODAY %  /  LAST TRADE', w - 18, h - 21, 13, '#8ba0ab', false, true);
 }
 
 function isChainVisible(obj: THREE.Object3D | null): boolean {
@@ -487,7 +544,7 @@ const SCENE_BG: Record<SceneId, number> = {
 };
 
 const SCENE_SPAWN: Record<SceneId, { pos: [number, number, number]; look: [number, number, number] }> = {
-  floor: { pos: [.79, 1.55, 1.57], look: [-.24, 1.265, -1.35] },
+  floor: { pos: [.72, 1.55, 1.62], look: [-.17, 1.48, -1.35] },
   rooftop: { pos: [0, 1.55, 3.2], look: [0, 1.55, -4.8] },
   taipei: { pos: [0, 1.55, 4.1], look: [0, 1.85, -4.5] },
   yacht: { pos: [0, 1.55, 2.4], look: [0, 1.45, -3.5] },
@@ -621,25 +678,40 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   batchBox(-.07, .62, -1.21, 2.93, .13, .067, black);
   batchBox(-.07, .49, -1.49, 2.75, .26, .035, shell);
 
-  // Three independently textured monitors, gently curved around the player.
+  // 3x3 curved 9-monitor pro trader array (bottom 0..2, middle eye-level 3..5, top 6..8).
   const displays: Array<{canvas: HTMLCanvasElement; map: THREE.CanvasTexture}> = [];
-  const displaySpecs = [
-    {x: -1.13, z: -1.30, y: 1.32, w: .83, h: .465, a: .28},
-    {x: -.19, z: -1.43, y: 1.36, w: 1.02, h: .565, a: .035},
-    {x: .77, z: -1.34, y: 1.32, w: .84, h: .47, a: -.255},
+  const colSpecs = [
+    { x: -1.04, z: -1.27, w: .77, a: .27 },
+    { x: -.17, z: -1.42, w: .84, a: .02 },
+    { x: .70, z: -1.29, w: .77, a: -.25 },
   ];
-  displaySpecs.forEach(({x, y, z, w, h, a}, slot) => {
-    const mount = new THREE.Group(); mount.position.set(x, y, z); mount.rotation.y = a; floorGroup.add(mount);
-    mesh(new THREE.BoxGeometry(w + .035, h + .054, .053), shell, 0, -.008, 0, mount);
-    mesh(new THREE.BoxGeometry(w + .009, h + .009, .005), black, 0, 0, .03, mount);
-    const canvas = canvasOf(704, 396); paintDisplay(canvas, slot, {}, {}, 'AAPL');
-    const map = texture(canvas);
-    const screenMat = keep(new THREE.MeshBasicMaterial({map}));
-    mesh(new THREE.PlaneGeometry(w, h), screenMat, 0, 0, .034, mount);
-    mesh(new THREE.BoxGeometry(.019, .003, .004), teal, w * .43, -h / 2 - .019, .029, mount);
-    batchBox(x, .96, z - .02, .06, .29, .059, iron, a);
-    batchBox(x, .834, z + .025, .323, .023, .206, iron, a);
-    displays.push({canvas, map});
+  const rowSpecs = [
+    { y: 1.09, h: .41, pitch: -.03 },
+    { y: 1.535, h: .41, pitch: 0 },
+    { y: 1.98, h: .41, pitch: .09 },
+  ];
+  for (const col of colSpecs) {
+    // Tall steel column pole & weighted desk base supporting 3 vertically stacked monitors
+    batchBox(col.x, 1.43, col.z - .048, .056, 1.22, .056, iron, col.a);
+    batchBox(col.x, .834, col.z + .02, .34, .024, .22, iron, col.a);
+  }
+  rowSpecs.forEach(({y, h, pitch}, rowIdx) => {
+    colSpecs.forEach(({x, z, w, a}, colIdx) => {
+      const slot = rowIdx * 3 + colIdx;
+      const mount = new THREE.Group();
+      mount.position.set(x, y, z);
+      mount.rotation.set(pitch, a, 0, 'YXZ');
+      floorGroup.add(mount);
+      mesh(new THREE.BoxGeometry(.12, .085, .048), iron, 0, 0, -.032, mount);
+      mesh(new THREE.BoxGeometry(w + .028, h + .036, .046), shell, 0, -.004, 0, mount);
+      mesh(new THREE.BoxGeometry(w + .008, h + .008, .005), black, 0, 0, .025, mount);
+      const canvas = canvasOf(704, 396); paintDisplay(canvas, slot, {}, {}, 'AAPL');
+      const map = texture(canvas);
+      const screenMat = keep(new THREE.MeshBasicMaterial({map}));
+      mesh(new THREE.PlaneGeometry(w, h), screenMat, 0, 0, .029, mount);
+      mesh(new THREE.BoxGeometry(.018, .003, .004), teal, w * .43, -h / 2 - .011, .025, mount);
+      displays.push({canvas, map});
+    });
   });
 
   // Keyboard & mouse

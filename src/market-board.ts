@@ -25,6 +25,26 @@ const twInstruments = [
 export const boardSymbols = instruments.map(([symbol]) => symbol);
 export const twBoardSymbols = twInstruments.map(([symbol]) => symbol);
 
+// 桌面 3x3 九宮格螢幕標的（下排 0..2、中排主視線 3..5、上排 6..8）
+export const US_MONITOR_SYMBOLS = [
+  'MU', 'TSM', 'GOOG',
+  'MSFT', 'AAPL', 'NVDA',
+  'GEV', 'KO', 'AVGO',
+] as const;
+
+export const TW_MONITOR_SYMBOLS = [
+  '2317.TW', '2454.TW', '2308.TW',
+  '0050.TW', '2330.TW', '00713.TW',
+  '2881.TW', '2412.TW', '2603.TW',
+] as const;
+
+export function resolveMonitorTickers(pool: readonly string[], selected: string): string[] {
+  const out = [...pool];
+  if (!selected || out.includes(selected)) return out;
+  out[4] = selected;
+  return out;
+}
+
 export const boardGroups = ['美國企業市值　01–05', '美國企業市值　06–10', '台積電與市場指數'];
 export const twBoardGroups = ['台灣權值個股　01–05', '金融與電子權值　06–10', '加權指數與熱門標的'];
 
