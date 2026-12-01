@@ -14,6 +14,9 @@ export type InteractId =
   | 'shredder'
   | 'market-board'
   | 'tv-news'
+  | 'meme-gamble'
+  | 'meme-loss'
+  | 'meme-money'
   | 'weapon-rack'
   | 'rooftop-door'
   | 'taipei-door'
@@ -580,29 +583,71 @@ export function evaluateShiftRoast(account: Snapshot, stats: ComedyStats): Shift
 
 export interface ZhezheNewsItem {
   tag: string
+  shortLabel: string
   headline: string
+  subhead: string
   quote: string
   chyron: string
+  imageSrc: string
+  imageAlt: string
+  cropMode?: 'full' | 'top' | 'bottom'
 }
 
 export const ZHEZHE_NEWS_ITEMS: readonly ZhezheNewsItem[] = [
   {
     tag: '🚨 突發快訊 · ETF 巨鯨掃貨',
+    shortLabel: '① 是不能套是不是',
     headline: '哲哲又買入一億 0050！！',
+    subhead: '買進標的：元大台灣50 (0050) ｜ 成交總額：NT$ 100,000,000',
     quote: '「是不能套是不是？巴菲特沒被套過是不是！一億 0050 對帳單直接攤開給你看，這就是全台灣最強分析師的底氣！」',
     chyron: '快訊》哲哲霸氣亮單：又買入一億 0050！嗆辣開噴：「是不能套是不是？巴菲特沒被套過是不是？」',
+    imageSrc: './zhezhe-meme.jpg',
+    imageAlt: '哲哲經典梗圖：是不能套是不是 / 巴菲特沒被套過是不是',
+    cropMode: 'top',
+  },
+  {
+    tag: '🎲 靈魂拷問 · 當沖客集體破防',
+    shortLabel: '② 不要騙自己在投資',
+    headline: '「我沒有說賭不好，可是你不要騙自己在投資嘛！」',
+    subhead: '華西街 5 倍槓桿當沖客聽完沉默三秒，默默關掉 K 線圖',
+    quote: '「每天殺進殺出沖來沖去，贏一顆糖、輸一間房！我沒有說賭不好，可是你不要騙自己在投資嘛！」',
+    chyron: '金句》哲哲閉眼攤手開示當沖仔：「我沒有說賭不好，可是你不要騙自己在投資嘛！」全場交易員膝蓋中箭！',
+    imageSrc: './zhezhe-meme-gamble.jpg',
+    imageAlt: '哲哲梗圖：我沒有說賭不好 可是你不要騙自己在投資嘛',
+    cropMode: 'full',
+  },
+  {
+    tag: '💔 信仰特訓 · 抗壓性零分警告',
+    shortLabel: '③ 一點點賠就受不了',
+    headline: '「你不要一點點賠你就受不了了好不好！」',
+    subhead: '帳面才綠 -2% 就想拍 PANIC 鍵？先看看哲哲的表情！',
+    quote: '「跌個兩三百點就在那邊鬼哭神號喊救命，你不要一點點賠你就受不了了好不好！抱不住股票怎麼賺大波段？」',
+    chyron: '現場》散戶帳面剛轉綠就想停損，哲哲痛心疾首：「你不要一點點賠你就受不了了好不好！」',
+    imageSrc: './zhezhe-meme-loss.jpg',
+    imageAlt: '哲哲梗圖：你不要一點點賠你就受不了了好不好',
+    cropMode: 'full',
+  },
+  {
+    tag: '👉 靈魂穿透 · 小金庫無所遁形',
+    shortLabel: '④ 我知道你還有錢',
+    headline: '「我知道你還有錢！！」',
+    subhead: '定存、私房錢、年終獎金跟戰利品錢包全部被一指看穿',
+    quote: '「嘴巴說沒錢攤平了，結果抽屜打開還有私房錢！看著我的眼睛——我知道你還有錢！好買點不加碼嗎？」',
+    chyron: '震撼》哲哲伸手直指螢幕前操盤手：「我知道你還有錢！」信義急診室批價櫃檯同步採用為催繳海報！',
+    imageSrc: './zhezhe-meme-money.jpg',
+    imageAlt: '哲哲梗圖：我知道你還有錢',
+    cropMode: 'full',
   },
   {
     tag: '📈 預告在前 · 一切盡在預告中',
+    shortLabel: '⑤ 巴菲特沒被套過？',
     headline: '哲哲再砸一億重壓 0050！預告大行情噴出',
-    quote: '「最壞的情況已經過去了！你現在笑我套牢，等 0050 噴出去創歷史新高，你連車尾燈都看不到！」',
-    chyron: '獨家》「是不能套是不是？」哲哲經典雙格神圖鎮守華西街 42F 交易大廳，交易員集體起立致敬！',
-  },
-  {
-    tag: '🏆 鎮廳聖經 · 台灣五十信仰充值',
-    headline: '哲哲豪擲一億買進 0050！全場散戶熱血沸騰',
-    quote: '「買進台灣前五十強績優股哪裡會輸？連股神巴菲特都曾經被套過，抱得住才賺得到大錢！」',
-    chyron: '現場》華西街操盤手盯著哲哲一億 0050 快訊熱淚盈眶，默默看了一眼自己帳上的 1 股 NVDA。',
+    subhead: '台灣前五十強護城河信仰充值 · 空手仔車尾燈都看不到',
+    quote: '「最壞的情況已經過去了！連股神巴菲特都曾經被套過，等 0050 噴出去創歷史新高，你連車尾燈都看不到！」',
+    chyron: '獨家》哲哲四大鎮廳神圖齊聚華西街 42F 交易大廳，交易員下單前集體起立致敬！',
+    imageSrc: './zhezhe-meme.jpg',
+    imageAlt: '哲哲梗圖：巴菲特沒被套過是不是',
+    cropMode: 'bottom',
   },
 ]
 

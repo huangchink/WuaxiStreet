@@ -249,7 +249,38 @@ export function paintRaiderBubble(raider: RaiderRig, subdued = false): void {
   rig.bubbleMap.needsUpdate = true;
 }
 
-function paintZhezheMemePoster(canvas: HTMLCanvasElement, img: HTMLImageElement | null): void {
+function drawImageCoverOrContain(
+  g: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+): void {
+  const srcRatio = sw / Math.max(1, sh);
+  const dstRatio = dw / Math.max(1, dh);
+  let rw = dw;
+  let rh = dh;
+  if (srcRatio > dstRatio) {
+    rh = dw / srcRatio;
+  } else {
+    rw = dh * srcRatio;
+  }
+  const rx = dx + (dw - rw) * 0.5;
+  const ry = dy + (dh - rh) * 0.5;
+  g.drawImage(img, sx, sy, sw, sh, rx, ry, rw, rh);
+}
+
+function paintFramedMemeCanvas(
+  canvas: HTMLCanvasElement,
+  img: HTMLImageElement | null | undefined,
+  title: string,
+  fallbackLines: readonly string[],
+): void {
   const g = canvas.getContext('2d')!;
   const { width: w, height: h } = canvas;
   g.fillStyle = '#15120e';
@@ -268,39 +299,43 @@ function paintZhezheMemePoster(canvas: HTMLCanvasElement, img: HTMLImageElement 
   g.fillRect(16, 16, w - 32, 42);
   g.fillStyle = '#ffd56b';
   g.font = 'bold 18px "Microsoft JhengHei", "Segoe UI", sans-serif';
-  g.fillText('《華西街鎮廳神圖 · 哲哲兩大靈魂拷問》', 26, 44);
+  g.fillText(title, 24, 44);
 
   const imgX = 20;
   const imgY = 64;
   const imgW = w - 40;
   const imgH = h - 84;
+  g.fillStyle = '#0d1724';
+  g.fillRect(imgX, imgY, imgW, imgH);
+
   if (img && img.complete && img.naturalWidth > 0) {
-    g.drawImage(img, imgX, imgY, imgW, imgH);
+    drawImageCoverOrContain(g, img, 0, 0, img.naturalWidth, img.naturalHeight, imgX, imgY, imgW, imgH);
   } else {
-    // Immediate stylized fallback before ./zhezhe-meme.jpg finishes decoding
-    const halfH = Math.floor((imgH - 12) / 2);
-    for (let p = 0; p < 2; p++) {
-      const py = imgY + p * (halfH + 12);
+    const count = Math.max(1, fallbackLines.length);
+    const boxH = Math.floor((imgH - (count - 1) * 12) / count);
+    fallbackLines.forEach((line, idx) => {
+      const py = imgY + idx * (boxH + 12);
       g.fillStyle = '#132842';
-      g.fillRect(imgX, py, imgW, halfH);
+      g.fillRect(imgX, py, imgW, boxH);
       g.strokeStyle = '#4e79a8';
       g.lineWidth = 2;
-      g.strokeRect(imgX, py, imgW, halfH);
+      g.strokeRect(imgX, py, imgW, boxH);
       g.fillStyle = '#f5f6f8';
-      g.font = 'bold 26px "Microsoft JhengHei", "Segoe UI", sans-serif';
-      g.fillText(p === 0 ? '是不能套是不是' : '巴菲特沒被套過是不是', imgX + 26, py + halfH - 26);
-    }
+      g.font = 'bold 24px "Microsoft JhengHei", "Segoe UI", sans-serif';
+      wrapText(g, line, imgX + 20, py + Math.max(36, Math.floor(boxH * 0.56)), imgW - 40, 30, 2);
+    });
   }
 }
 
 function paintNewsBroadcastCanvas(
   canvas: HTMLCanvasElement,
-  img: HTMLImageElement | null,
+  memeImages: Record<string, HTMLImageElement>,
   slot: number,
 ): void {
   const g = canvas.getContext('2d')!;
   const { width: w, height: h } = canvas;
   const item = getZhezheNewsItem(slot);
+  const img = memeImages[item.imageSrc];
 
   g.fillStyle = '#0c131d';
   g.fillRect(0, 0, w, h);
@@ -323,40 +358,36 @@ function paintNewsBroadcastCanvas(
   g.font = 'bold 20px "Microsoft JhengHei", "Segoe UI", sans-serif';
   g.fillText('● LIVE 現場直播', w - 210, 39);
 
-  // Left anchor feed featuring the uploaded Zhe-Zhe meme panels
+  // Left anchor feed featuring the Zhe-Zhe meme panels
   const feedX = 26;
   const feedY = 80;
   const feedW = 516;
   const feedH = 368;
-  g.fillStyle = '#0f243d';
+  g.fillStyle = '#0a1626';
   g.fillRect(feedX, feedY, feedW, feedH);
   g.strokeStyle = '#38587a';
   g.lineWidth = 3;
   g.strokeRect(feedX, feedY, feedW, feedH);
 
   if (img && img.complete && img.naturalWidth > 0) {
-    const mode = ((slot % 3) + 3) % 3;
     const nw = img.naturalWidth;
     const nh = img.naturalHeight;
-    if (mode === 0) {
-      g.drawImage(img, 0, 0, nw, nh * 0.5, feedX + 4, feedY + 4, feedW - 8, feedH - 8);
-    } else if (mode === 1) {
-      g.drawImage(img, 0, nh * 0.5, nw, nh * 0.5, feedX + 4, feedY + 4, feedW - 8, feedH - 8);
+    if (item.cropMode === 'top') {
+      drawImageCoverOrContain(g, img, 0, 0, nw, nh * 0.5, feedX + 4, feedY + 4, feedW - 8, feedH - 8);
+    } else if (item.cropMode === 'bottom') {
+      drawImageCoverOrContain(g, img, 0, nh * 0.5, nw, nh * 0.5, feedX + 4, feedY + 4, feedW - 8, feedH - 8);
     } else {
-      const paneW = (feedW - 14) / 2;
-      g.drawImage(img, 0, 0, nw, nh * 0.5, feedX + 4, feedY + 4, paneW, feedH - 8);
-      g.drawImage(img, 0, nh * 0.5, nw, nh * 0.5, feedX + 10 + paneW, feedY + 4, paneW, feedH - 8);
+      drawImageCoverOrContain(g, img, 0, 0, nw, nh, feedX + 4, feedY + 4, feedW - 8, feedH - 8);
     }
   } else {
     g.fillStyle = '#18375c';
     g.fillRect(feedX + 10, feedY + 10, feedW - 20, feedH - 20);
     g.fillStyle = '#f5f6f8';
-    g.font = 'bold 30px "Microsoft JhengHei", "Segoe UI", sans-serif';
-    g.fillText('「是不能套是不是？」', feedX + 95, feedY + 150);
-    g.fillText('「巴菲特沒被套過是不是！」', feedX + 55, feedY + 215);
+    g.font = 'bold 28px "Microsoft JhengHei", "Segoe UI", sans-serif';
+    wrapText(g, item.headline, feedX + 34, feedY + 165, feedW - 68, 38, 3);
   }
 
-  // Right breaking news headline & 100M 0050 trade ticket box
+  // Right breaking news headline & quote box
   const rx = 562;
   const ry = 80;
   const rw = 436;
@@ -373,29 +404,23 @@ function paintNewsBroadcastCanvas(
   g.font = 'bold 18px "Microsoft JhengHei", "Segoe UI", sans-serif';
   g.fillText(item.tag, rx + 26, ry + 39);
 
-  g.fillStyle = '#ffffff';
-  g.font = 'bold 30px "Microsoft JhengHei", "Segoe UI", sans-serif';
-  g.fillText('哲哲霸氣宣布：', rx + 18, ry + 92);
-
   g.fillStyle = '#ffd56b';
-  g.font = 'bold 44px "Microsoft JhengHei", "Segoe UI", sans-serif';
-  g.fillText('又買入一億 0050！', rx + 16, ry + 148);
+  g.font = 'bold 28px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  wrapText(g, item.headline, rx + 18, ry + 88, rw - 36, 36, 2);
 
-  // Order ticket card
+  // Subhead banner card
   g.fillStyle = '#1b2733';
-  g.fillRect(rx + 16, ry + 170, rw - 32, 74);
+  g.fillRect(rx + 16, ry + 148, rw - 32, 68);
   g.strokeStyle = '#3f5973';
   g.lineWidth = 2;
-  g.strokeRect(rx + 16, ry + 170, rw - 32, 74);
+  g.strokeRect(rx + 16, ry + 148, rw - 32, 68);
   g.fillStyle = '#73d6aa';
-  g.font = 'bold 20px "Microsoft JhengHei", "Segoe UI", sans-serif';
-  g.fillText('買進標的：元大台灣50 (0050)', rx + 28, ry + 200);
-  g.fillStyle = '#ffa069';
-  g.fillText('成交總額：NT$ 100,000,000', rx + 28, ry + 230);
+  g.font = 'bold 18px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  wrapText(g, item.subhead, rx + 26, ry + 178, rw - 52, 24, 2);
 
   g.fillStyle = '#e8ecef';
-  g.font = '21px "Microsoft JhengHei", "Segoe UI", sans-serif';
-  wrapText(g, item.quote, rx + 18, ry + 276, rw - 36, 28, 3);
+  g.font = '20px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  wrapText(g, item.quote, rx + 18, ry + 248, rw - 36, 28, 4);
 
   // Bottom breaking chyron bar
   g.fillStyle = '#18212b';
@@ -934,10 +959,67 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
   kit.box(8.45, 0.18, -1.2, 0.48, 0.34, 0.05, iron, 0, 0, 0, floor);
   kit.box(8.45, 0.18, -0.1, 0.48, 0.34, 0.05, iron, 0, 0, 0, floor);
 
+  // Additional Gold-Framed Zhe-Zhe Meme Gallery Wall (North of Giant TV on East Wall)
+  const memeGambleCanvas = kit.canvasOf(640, 440);
+  const memeGambleMap = kit.texture(memeGambleCanvas);
+  kit.box(11.02, 2.02, -4.15, 0.08, 1.42, 1.96, brass, 0, 0, 0, floor);
+  kit.box(10.99, 2.02, -4.15, 0.03, 1.32, 1.86, black, 0, 0, 0, floor);
+  kit.mesh(
+    new THREE.PlaneGeometry(1.8, 1.26),
+    kit.keep(new THREE.MeshBasicMaterial({ map: memeGambleMap })),
+    10.96,
+    2.02,
+    -4.15,
+    floor,
+  ).rotation.y = -Math.PI / 2;
+
+  const memeLossCanvas = kit.canvasOf(640, 400);
+  const memeLossMap = kit.texture(memeLossCanvas);
+  kit.box(11.02, 2.02, -6.32, 0.08, 1.36, 1.96, brass, 0, 0, 0, floor);
+  kit.box(10.99, 2.02, -6.32, 0.03, 1.26, 1.86, black, 0, 0, 0, floor);
+  kit.mesh(
+    new THREE.PlaneGeometry(1.8, 1.2),
+    kit.keep(new THREE.MeshBasicMaterial({ map: memeLossMap })),
+    10.96,
+    2.02,
+    -6.32,
+    floor,
+  ).rotation.y = -Math.PI / 2;
+
+  const memeMoneyCanvas = kit.canvasOf(560, 560);
+  const memeMoneyMap = kit.texture(memeMoneyCanvas);
+  kit.box(11.02, 2.02, -8.35, 0.08, 1.66, 1.66, brass, 0, 0, 0, floor);
+  kit.box(10.99, 2.02, -8.35, 0.03, 1.56, 1.56, black, 0, 0, 0, floor);
+  kit.mesh(
+    new THREE.PlaneGeometry(1.5, 1.5),
+    kit.keep(new THREE.MeshBasicMaterial({ map: memeMoneyMap })),
+    10.96,
+    2.02,
+    -8.35,
+    floor,
+  ).rotation.y = -Math.PI / 2;
+
+  const galleryHeaderCanvas = kit.canvasOf(640, 108);
+  paintSignCanvas(
+    galleryHeaderCanvas,
+    '🏛️ 華西街鎮廳藝廊 · 哲哲靈魂金句特展',
+    '按 E 放大鑑賞：「不要騙自己在投資」「一點點賠就受不了」「我知道你還有錢」',
+    '#ffd56b',
+    '#1b150e',
+  );
+  kit.mesh(
+    new THREE.PlaneGeometry(3.4, 0.44),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(galleryHeaderCanvas) })),
+    10.96,
+    3.12,
+    -6.25,
+    floor,
+  ).rotation.y = -Math.PI / 2;
+
   spots.push(
     {
       id: 'tv-news',
-      label: '📺 收看財經快訊：哲哲又買入一億 0050',
+      label: '📺 收看財經快訊：哲哲經典梗圖輪播',
       scene: 'floor',
       x: 10.85,
       y: 1.85,
@@ -946,12 +1028,39 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     },
     {
       id: 'tv-news',
-      label: '🖼️ 瞻仰哲哲經典梗圖：是不能套是不是',
+      label: '🖼️ 瞻仰哲哲梗圖：是不能套是不是',
       scene: 'floor',
       x: 10.85,
       y: 1.85,
       z: 2.78,
-      radius: 4.8,
+      radius: 4.0,
+    },
+    {
+      id: 'meme-gamble',
+      label: '🖼️ 瞻仰哲哲梗圖：不要騙自己在投資嘛',
+      scene: 'floor',
+      x: 10.85,
+      y: 1.85,
+      z: -4.15,
+      radius: 3.4,
+    },
+    {
+      id: 'meme-loss',
+      label: '🖼️ 瞻仰哲哲梗圖：一點點賠就受不了',
+      scene: 'floor',
+      x: 10.85,
+      y: 1.85,
+      z: -6.32,
+      radius: 3.4,
+    },
+    {
+      id: 'meme-money',
+      label: '🖼️ 瞻仰哲哲梗圖：我知道你還有錢',
+      scene: 'floor',
+      x: 10.85,
+      y: 1.85,
+      z: -8.35,
+      radius: 3.4,
     },
   );
 
@@ -2050,6 +2159,28 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     radius: 2.5,
   });
 
+  // ER Billing Wall Easter Egg: Zhezhe "我知道你還有錢" Poster on East Wall!
+  const erMemeCanvas = kit.canvasOf(512, 540);
+  const erMemeMap = kit.texture(erMemeCanvas);
+  kit.box(5.54, 2.08, -1.95, 0.05, 1.38, 1.32, brass, 0, 0, 0, er);
+  kit.mesh(
+    new THREE.PlaneGeometry(1.24, 1.3),
+    kit.keep(new THREE.MeshBasicMaterial({ map: erMemeMap })),
+    5.5,
+    2.08,
+    -1.95,
+    er,
+  ).rotation.y = -Math.PI / 2;
+  spots.push({
+    id: 'meme-money',
+    label: '🖼️ 查看急診催繳海報：「我知道你還有錢」',
+    scene: 'er',
+    x: 5.2,
+    y: 1.85,
+    z: -1.95,
+    radius: 2.6,
+  });
+
   // ER Attending Doctor NPC (陳醫師)
   const erDoctor = createNpcRig(kit, er, 'doctor', {
     shirt: 0xf5f9fb,
@@ -2159,32 +2290,80 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     elevatorSignMap.needsUpdate = true;
   }
 
-  let memeLoaded = false;
+  const memeImages: Record<string, HTMLImageElement> = {};
   let memeDirty = false;
   let lastNewsSlot = -1;
-  let memeImg: HTMLImageElement | null = null;
-  if (typeof Image !== 'undefined') {
-    const img = new Image();
-    img.decoding = 'async';
-    img.onload = () => {
-      memeImg = img;
-      memeLoaded = true;
-      memeDirty = true;
-    };
-    img.src = './zhezhe-meme.jpg';
+  const memeSources = [
+    './zhezhe-meme.jpg',
+    './zhezhe-meme-gamble.jpg',
+    './zhezhe-meme-loss.jpg',
+    './zhezhe-meme-money.jpg',
+  ] as const;
+
+  function repaintAllMemePosters(): void {
+    paintFramedMemeCanvas(
+      memePosterCanvas,
+      memeImages['./zhezhe-meme.jpg'],
+      '《鎮廳神圖 I · 哲哲兩大靈魂拷問》',
+      ['是不能套是不是', '巴菲特沒被套過是不是'],
+    );
+    memePosterMap.needsUpdate = true;
+
+    paintFramedMemeCanvas(
+      memeGambleCanvas,
+      memeImages['./zhezhe-meme-gamble.jpg'],
+      '《鎮廳神圖 II · 當沖客破防語錄》',
+      ['我沒有說賭不好，可是你不要騙自己在投資嘛'],
+    );
+    memeGambleMap.needsUpdate = true;
+
+    paintFramedMemeCanvas(
+      memeLossCanvas,
+      memeImages['./zhezhe-meme-loss.jpg'],
+      '《鎮廳神圖 III · 韭菜抗壓特訓》',
+      ['你不要一點點賠你就受不了了好不好'],
+    );
+    memeLossMap.needsUpdate = true;
+
+    paintFramedMemeCanvas(
+      memeMoneyCanvas,
+      memeImages['./zhezhe-meme-money.jpg'],
+      '《鎮廳神圖 IV · 小金庫看穿之指》',
+      ['我知道你還有錢'],
+    );
+    memeMoneyMap.needsUpdate = true;
+
+    paintFramedMemeCanvas(
+      erMemeCanvas,
+      memeImages['./zhezhe-meme-money.jpg'],
+      '《急診批價催繳 · 我知道你還有錢》',
+      ['我知道你還有錢（自費 NT$30,000）'],
+    );
+    erMemeMap.needsUpdate = true;
   }
-  paintZhezheMemePoster(memePosterCanvas, null);
-  paintNewsBroadcastCanvas(tvScreenCanvas, null, 0);
+
+  if (typeof Image !== 'undefined') {
+    for (const src of memeSources) {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        memeImages[src] = img;
+        memeDirty = true;
+      };
+      img.src = src;
+    }
+  }
+  repaintAllMemePosters();
+  paintNewsBroadcastCanvas(tvScreenCanvas, memeImages, 0);
 
   function updateNewsBroadcast(slot: number): boolean {
     if (!memeDirty && slot === lastNewsSlot) return false;
-    if (memeDirty && memeLoaded) {
-      paintZhezheMemePoster(memePosterCanvas, memeImg);
-      memePosterMap.needsUpdate = true;
+    if (memeDirty) {
+      repaintAllMemePosters();
+      memeDirty = false;
     }
     lastNewsSlot = slot;
-    memeDirty = false;
-    paintNewsBroadcastCanvas(tvScreenCanvas, memeImg, slot);
+    paintNewsBroadcastCanvas(tvScreenCanvas, memeImages, slot);
     tvScreenMap.needsUpdate = true;
     return true;
   }

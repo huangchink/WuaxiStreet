@@ -2,6 +2,7 @@ import { boardSymbols, marketRows } from '../src/market-board.ts'
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import {
+  ZHEZHE_NEWS_ITEMS,
   createComedyStats,
   drawClawPrize,
   drawFortune,
@@ -333,4 +334,22 @@ test('清流君保留指定三句，巴菲特五句股東信語錄依序循環',
   assert.equal(new Set(quotes).size, 5)
   assert.ok(quotes.every(q => q.includes('股東信意譯')))
   assert.equal(line('buffett', 5), quotes[0])
+})
+
+test('哲哲新聞台涵蓋四張經典梗圖與正負索引安全循環', () => {
+  assert.equal(ZHEZHE_NEWS_ITEMS.length, 5)
+  const srcs = new Set(ZHEZHE_NEWS_ITEMS.map(item => item.imageSrc))
+  assert.deepEqual(
+    srcs,
+    new Set([
+      './zhezhe-meme.jpg',
+      './zhezhe-meme-gamble.jpg',
+      './zhezhe-meme-loss.jpg',
+      './zhezhe-meme-money.jpg',
+    ]),
+  )
+  assert.ok(getZhezheNewsItem(1).headline.includes('不要騙自己在投資'))
+  assert.ok(getZhezheNewsItem(2).headline.includes('一點點賠你就受不了'))
+  assert.ok(getZhezheNewsItem(3).headline.includes('我知道你還有錢'))
+  assert.equal(getZhezheNewsItem(-1).headline, ZHEZHE_NEWS_ITEMS.at(-1)!.headline)
 })

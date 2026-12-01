@@ -36,6 +36,7 @@ import {
 import { RAID_TRIGGER_RETURN_PCT, RivalLeague } from './rivals';
 import type { CompetitorStanding, MarketMode } from './rivals';
 import {
+  ZHEZHE_NEWS_ITEMS,
   createComedyStats,
   drawClawPrize,
   drawFortune,
@@ -1650,19 +1651,41 @@ function renderFortune() {
 }
 
 function renderNews() {
-  const item = getZhezheNewsItem(newsSlide);
+  const total = ZHEZHE_NEWS_ITEMS.length;
+  const normalizedIdx = ((Math.trunc(newsSlide) % total) + total) % total;
+  const item = getZhezheNewsItem(normalizedIdx);
   content.replaceChildren();
+
+  const tabs = node('div', '', 'news-tabs');
+  ZHEZHE_NEWS_ITEMS.forEach((entry, idx) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = entry.shortLabel;
+    b.className = idx === normalizedIdx ? 'chosen' : '';
+    b.onclick = () => {
+      newsSlide = idx;
+      sfx.play('news');
+      renderNews();
+    };
+    tabs.append(b);
+  });
+  content.append(tabs);
+
   const card = node('div', '', 'news-card');
   const bar = node('div', '', 'news-live-bar');
-  bar.append(node('span', '● LIVE 現場直播', 'news-live-pill'), node('span', '華西街財經新聞 24H · 0050 巨鯨快訊'));
+  bar.append(
+    node('span', '● LIVE 現場直播', 'news-live-pill'),
+    node('span', `華西街財經新聞 24H · 哲哲鎮廳名言錄 (${normalizedIdx + 1}/${total})`),
+  );
   const img = document.createElement('img');
-  img.src = './zhezhe-meme.jpg';
-  img.alt = '哲哲經典梗圖：是不能套是不是 / 巴菲特沒被套過是不是';
+  img.src = item.imageSrc;
+  img.alt = item.imageAlt;
   img.className = 'news-meme';
   card.append(
     bar,
     node('div', item.tag, 'news-tag'),
     node('h3', item.headline, 'news-headline'),
+    node('div', item.subhead, 'news-subhead'),
     img,
     node('p', item.quote, 'news-quote'),
     node('div', item.chyron, 'news-chyron'),
@@ -1670,8 +1693,13 @@ function renderNews() {
   content.append(card);
   const buttons = node('div', '', 'dialog-actions');
   buttons.append(
-    action('📺 下一則哲哲金句', () => {
-      newsSlide += 1;
+    action('◀ 上一張梗圖', () => {
+      newsSlide = normalizedIdx - 1;
+      sfx.play('news');
+      renderNews();
+    }),
+    action('📺 下一張哲哲梗圖 ▶', () => {
+      newsSlide = normalizedIdx + 1;
       sfx.play('news');
       renderNews();
     }),
@@ -2131,6 +2159,21 @@ function handleInteract(id: InteractId) {
       render();
       return;
     case 'tv-news':
+      sfx.play('news');
+      openPanel('news');
+      return;
+    case 'meme-gamble':
+      newsSlide = 1;
+      sfx.play('news');
+      openPanel('news');
+      return;
+    case 'meme-loss':
+      newsSlide = 2;
+      sfx.play('news');
+      openPanel('news');
+      return;
+    case 'meme-money':
+      newsSlide = 3;
       sfx.play('news');
       openPanel('news');
       return;

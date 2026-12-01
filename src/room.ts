@@ -1272,6 +1272,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       faceBillboard(world.parkAuntie);
       moved = true;
     } else if (currentScene === 'er') {
+      if (world.updateNewsBroadcast(Math.floor(nowMs / 4000))) dirty = true;
       world.erDoctor.rightArm.rotation.x = -0.52 + Math.sin(t * 2.6) * 0.12;
       faceBillboard(world.erDoctor);
       moved = true;
