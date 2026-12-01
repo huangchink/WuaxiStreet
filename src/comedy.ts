@@ -415,7 +415,7 @@ export function getNpcReaction(id: NpcId, context: NpcContext): NpcState {
       mood: 'happy',
       prop: 'clipboard',
       line: pickLine([
-        '他奶奶的all就對了',
+        '他奶奶的all in就對了',
         '買高股息會睡公園',
         '買主動式etf必定賠錢',
         '別再畫 K 線了！All-in VTI + VOO + VEA 買下全世界大盤、死抱不賣，主動選股 90% 都會輸給指數！',

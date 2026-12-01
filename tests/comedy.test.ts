@@ -1,4 +1,4 @@
-import { boardSymbols, marketRows } from '../src/market-board.ts'
+import { US_SECTOR_BOARDS, boardSymbols, marketRows, usSectorBoardData, usSectorSymbols } from '../src/market-board.ts'
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 import {
@@ -324,16 +324,34 @@ test('行情巨幕同時列出十家公司、TSM 與三個指數，逐檔顯示�
   assert.match(rows[12].stamp, /11\/30.*10:00 ET/)
 })
 
-test('清流君保留指定三句，巴菲特五句股東信語錄依序循環', () => {
+test('清流君保留指定三句（含 all in），巴菲特五句股東信語錄依序循環', () => {
   const line = (id: 'buffett' | 'qingliu', variant: number) =>
     getNpcReaction(id, { mode: 'auto', scene: 'floor', variant }).line
   assert.deepEqual([0, 1, 2].map(i => line('qingliu', i)), [
-    '他奶奶的all就對了', '買高股息會睡公園', '買主動式etf必定賠錢',
+    '他奶奶的all in就對了', '買高股息會睡公園', '買主動式etf必定賠錢',
   ])
   const quotes = Array.from({ length: 5 }, (_, i) => line('buffett', i))
   assert.equal(new Set(quotes).size, 5)
   assert.ok(quotes.every(q => q.includes('股東信意譯')))
   assert.equal(line('buffett', 5), quotes[0])
+})
+
+test('美股 11 大 GICS 產業板塊看板各列出前 5 大權值股共 55 檔不重複，並計算板塊平均漲跌幅', () => {
+  assert.equal(US_SECTOR_BOARDS.length, 11)
+  assert.equal(usSectorSymbols.length, 55)
+  assert.equal(new Set(usSectorSymbols).size, 55)
+  for (const sec of US_SECTOR_BOARDS) {
+    assert.equal(sec.stocks.length, 5, `Sector ${sec.id} should have 5 stocks`)
+  }
+  const data = usSectorBoardData({
+    AAPL: { price: 360, changePercent: 2.5, marketTime: Date.parse('2026-11-30T15:00:00Z') },
+    NVDA: { price: 165, changePercent: 5.0, marketTime: Date.parse('2026-11-30T15:00:00Z') },
+  })
+  assert.equal(data.length, 11)
+  assert.equal(data[0]?.id, 'tech')
+  assert.equal(data[0]?.rows[0]?.symbol, 'AAPL')
+  assert.equal(data[0]?.rows[0]?.value, '360.00')
+  assert.equal(data[0]?.rows[0]?.percent, '+2.50%')
 })
 
 test('哲哲新聞台涵蓋四張經典梗圖與正負索引安全循環', () => {

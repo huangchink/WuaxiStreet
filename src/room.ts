@@ -1,9 +1,13 @@
 import {
   TW_MONITOR_SYMBOLS,
   US_MONITOR_SYMBOLS,
+  US_SECTOR_BOARDS,
   paintMarketBoard,
+  paintSectorBoardPanel,
   resolveMonitorTickers,
+  usSectorBoardData,
   type MarketRows,
+  type SectorBoardState,
 } from './market-board.ts';
 import { displaySymbol, getTwInstrument, isTwSymbol } from './tw-universe.ts';
 import * as THREE from 'three';
@@ -705,11 +709,68 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   const teal = unlit(0x8dd4bb);
   const warmWhite = unlit(0xf5d9af);
 
+  // Taiwan Single Market Board Group (shown when market === 'tw')
+  const twBoardGroup = new THREE.Group();
+  twBoardGroup.visible = false;
+  floorGroup.add(twBoardGroup);
   const boardCanvas = canvasOf(2048, 630);
   const boardMap = texture(boardCanvas);
-  batchBox(0, 1.82, -13.56, 12.7, 3.40, .14, black);
+  mesh(new THREE.BoxGeometry(12.7, 3.40, .14), black, 0, 1.82, -13.56, twBoardGroup);
   mesh(new THREE.PlaneGeometry(12.5, 3.29), keep(new THREE.MeshBasicMaterial({ map: boardMap })),
-    0, 1.82, -13.47, floorGroup);
+    0, 1.82, -13.47, twBoardGroup);
+
+  // US Panoramic 11-Sector Boards Wall Group (11 distinct LED boards for 11 GICS Sectors × Top 5 Stocks!)
+  const usSectorWallGroup = new THREE.Group();
+  usSectorWallGroup.visible = true;
+  floorGroup.add(usSectorWallGroup);
+
+  const sectorHeaderCanvas = canvasOf(1536, 68);
+  {
+    const hg = sectorHeaderCanvas.getContext('2d')!;
+    hg.fillStyle = '#09151f';
+    hg.fillRect(0, 0, 1536, 68);
+    hg.fillStyle = '#46deb8';
+    hg.fillRect(0, 64, 1536, 4);
+    hg.fillStyle = '#ffd56b';
+    hg.font = '700 26px "Microsoft JhengHei", system-ui, sans-serif';
+    hg.fillText('🇺🇸 美股 S&P 500 十一大產業板塊巨幕  ·  11 GICS SECTORS  ×  TOP 5 LEADERS', 28, 44);
+    hg.textAlign = 'right';
+    hg.fillStyle = '#9ec5d6';
+    hg.font = '600 20px Consolas, "Microsoft JhengHei", monospace';
+    hg.fillText('按 E 放大檢視 55 檔成分股並直接點擊下單', 1508, 43);
+  }
+  mesh(new THREE.BoxGeometry(21.46, 0.34, 0.12), black, 0, 3.27, -13.55, usSectorWallGroup);
+  mesh(
+    new THREE.PlaneGeometry(21.3, 0.30),
+    keep(new THREE.MeshBasicMaterial({ map: texture(sectorHeaderCanvas) })),
+    0,
+    3.27,
+    -13.47,
+    usSectorWallGroup,
+  );
+
+  const sectorDisplays: Array<{ canvas: HTMLCanvasElement; map: THREE.CanvasTexture }> = [];
+  const initialSectors = usSectorBoardData();
+  const secSpacing = 1.945;
+  const secW = 1.84;
+  const secH = 2.58;
+  const secY = 1.76;
+  for (let i = 0; i < US_SECTOR_BOARDS.length; i++) {
+    const sx = (i - 5) * secSpacing;
+    mesh(new THREE.BoxGeometry(secW + 0.055, secH + 0.06, 0.13), black, sx, secY, -13.56, usSectorWallGroup);
+    const sc = canvasOf(448, 680);
+    if (initialSectors[i]) paintSectorBoardPanel(sc, initialSectors[i]!);
+    const sm = texture(sc);
+    mesh(
+      new THREE.PlaneGeometry(secW, secH),
+      keep(new THREE.MeshBasicMaterial({ map: sm })),
+      sx,
+      secY,
+      -13.47,
+      usSectorWallGroup,
+    );
+    sectorDisplays.push({ canvas: sc, map: sm });
+  }
 
   // Main Desk top, flush modesty panel, underframe and two rectangular steel legs.
   batchBox(-.07, .775, -.98, 3.36, .083, 1.27, walnut);
@@ -1473,11 +1534,24 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   let lastBoardRows: MarketRows = [];
   let lastBoardMarket: 'us' | 'tw' = 'us';
   return {
-    setMarketBoard(rows: MarketRows, market: 'us' | 'tw' = 'us') {
+    setMarketBoard(rows: MarketRows, market: 'us' | 'tw' = 'us', usSectors?: SectorBoardState[]) {
       lastBoardRows = rows;
       lastBoardMarket = market;
-      paintMarketBoard(boardCanvas, rows, market);
-      boardMap.needsUpdate = true;
+      usSectorWallGroup.visible = market === 'us';
+      twBoardGroup.visible = market === 'tw';
+      if (market === 'tw') {
+        paintMarketBoard(boardCanvas, rows, 'tw');
+        boardMap.needsUpdate = true;
+      } else {
+        const sectors = usSectors ?? usSectorBoardData();
+        sectorDisplays.forEach(({ canvas, map }, idx) => {
+          const sec = sectors[idx];
+          if (sec) {
+            paintSectorBoardPanel(canvas, sec);
+            map.needsUpdate = true;
+          }
+        });
+      }
       world.updateSkyRing(rows, market, raidActive || Date.now() < comedyState.panicAlarmUntil);
       dirty = true;
     },

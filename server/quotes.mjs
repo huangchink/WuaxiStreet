@@ -181,8 +181,8 @@ export function quoteReader({ request = fetch, clock = Date.now, ttlMs = 3500 } 
       return !entry || now < entry.fetchedAt || now >= entry.expiresAt || entry.session !== sessionInfo.session;
     });
 
-    for (let i = 0; i < staleSymbols.length; i += 12) {
-      const chunk = staleSymbols.slice(i, i + 12);
+    for (let i = 0; i < staleSymbols.length; i += 16) {
+      const chunk = staleSymbols.slice(i, i + 16);
       const settled = await Promise.allSettled(
         chunk.map(async symbol => [symbol, await fetchSymbolChart(symbol, sessionInfo)]),
       );
@@ -249,7 +249,7 @@ export function quoteReader({ request = fetch, clock = Date.now, ttlMs = 3500 } 
           .map(s => (typeof s === 'string' ? s.trim().toUpperCase() : ''))
           .filter(s => /^[A-Z0-9][A-Z0-9.-]{0,11}$/.test(s) || ['^GSPC', '^IXIC', '^SOX', '^TWII'].includes(s))
       : [];
-    const requested = [...new Set([...baseSymbols, ...extras])].slice(0, 60);
+    const requested = [...new Set([...baseSymbols, ...extras])].slice(0, 96);
     const now = clock();
     const sessionInfo = market === 'tw' ? classifyTwSession(now) : classifyUsSession(now);
     const allFresh = requested.every(symbol => {

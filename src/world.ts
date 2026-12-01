@@ -687,7 +687,11 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     kit.box(x, 3.426, -1.0, 0.075, 0.016, 23.85, warmWhite, 0, 0, 0, floor);
   }
 
-  spots.push({ id: 'market-board', label: '放大行情巨幕', scene: 'floor', x: 0, y: 1.8, z: -13.43, radius: 4.8 });
+  spots.push(
+    { id: 'market-board', label: '放大行情巨幕', scene: 'floor', x: 0, y: 1.8, z: -13.43, radius: 4.8 },
+    { id: 'market-board', label: '放大行情巨幕（左側板塊）', scene: 'floor', x: -6.8, y: 1.8, z: -13.43, radius: 4.5 },
+    { id: 'market-board', label: '放大行情巨幕（右側板塊）', scene: 'floor', x: 6.8, y: 1.8, z: -13.43, radius: 4.5 },
+  );
   for (const x of [-2.2, 2.2]) {
     kit.box(x, 3.38, -4.57, 0.04, 0.64, 0.04, iron, 0, 0, 0, floor);
   }
@@ -2775,7 +2779,22 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
 
   let lastSkyRingKey = '';
   function updateSkyRing(rows: MarketRows, market: 'us' | 'tw', alarm: boolean): void {
-    const summarySig = rows.slice(0, 12).map(r => `${r.symbol}:${r.value}:${r.percent}`).join('|');
+    // Arrange ring tickers so 標普 500 (^GSPC)、那斯達克 (^IXIC)、費城半導體 (^SOX) sit side-by-side first!
+    const bySymbol = new Map(rows.map(r => [r.symbol, r]));
+    const preferredOrder = market === 'tw'
+      ? ['^TWII', '0050.TW', '00713.TW', '2330.TW', '2317.TW', '2454.TW', '2308.TW', '2382.TW', '2881.TW', '2882.TW', '2412.TW', '3711.TW']
+      : ['^GSPC', '^IXIC', '^SOX', 'TSM', 'NVDA', 'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'META', 'AVGO', 'TSLA'];
+    const ringList: MarketRows = [];
+    for (const sym of preferredOrder) {
+      const found = bySymbol.get(sym);
+      if (found) ringList.push(found);
+    }
+    for (const r of rows) {
+      if (ringList.length >= 12) break;
+      if (!ringList.some(x => x.symbol === r.symbol)) ringList.push(r);
+    }
+
+    const summarySig = ringList.slice(0, 12).map(r => `${r.symbol}:${r.value}:${r.percent}`).join('|');
     const key = `${market}|${alarm ? 1 : 0}|${summarySig}`;
     if (key === lastSkyRingKey) return;
     lastSkyRingKey = key;
@@ -2789,12 +2808,12 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
         ? '🚨 EMERGENCY RIOT / PANIC ALERT · 42F 🚨'
         : market === 'tw'
           ? '🇹🇼 HUAXI 42F · 台股 360° 環狀即時報價塔'
-          : '🇺🇸 HUAXI 42F · 美股 360° 環狀即時報價塔',
+          : '🇺🇸 HUAXI 42F · 標普500 · 那斯達克 · 費半 360° 報價塔',
       alarm
         ? '全場交易員進入最高警戒 · 注意散戶衝擊與斷頭維持率'
         : market === 'tw'
           ? 'TWSE / TPEX LIVE STREAM · 紅漲綠跌即時連線中'
-          : 'NYSE / NASDAQ 24H LIVE · 綠漲紅跌即時連線中',
+          : 'S&P 500 · NASDAQ · SOX 三大指數與權值股即時連線中',
       alarm ? '#ff6b63' : '#ffd56b',
       alarm ? '#2c0b0e' : '#0b1520',
     );
@@ -2804,6 +2823,13 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     const upColor = market === 'tw' ? '#ff6b66' : '#4ef2a1';
     const downColor = market === 'tw' ? '#5ce0a0' : '#ff756b';
     const borderStroke = alarm ? '#ff4d45' : market === 'tw' ? '#ff9f5a' : '#46deb8';
+
+    const indexDisplayNames: Record<string, string> = {
+      '^GSPC': '★ 標普 500',
+      '^IXIC': '★ 那斯達克',
+      '^SOX': '★ 費半指數',
+      '^TWII': '★ 加權指數',
+    };
 
     for (let p = 0; p < RING_PANEL_PAIRS; p++) {
       const canvas = skyRingCanvases[p]!;
@@ -2824,22 +2850,29 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
       g.stroke();
 
       for (let slot = 0; slot < 2; slot++) {
-        const row = rows[(p * 2 + slot) % Math.max(1, rows.length)];
+        const row = ringList[(p * 2 + slot) % Math.max(1, ringList.length)];
         const x0 = slot * (w * 0.5) + 16;
         if (!row) continue;
 
-        const label = market === 'tw'
-          ? (row.symbol.startsWith('^') ? row.name : `${displaySymbol(row.symbol)} ${row.name}`.slice(0, 9))
-          : (row.symbol.startsWith('^') ? row.name : row.symbol);
+        const isIndex = row.symbol.startsWith('^');
+        if (isIndex && !alarm) {
+          g.fillStyle = 'rgba(255, 205, 96, 0.09)';
+          g.fillRect(slot * (w * 0.5) + 4, 6, w * 0.5 - 8, h - 12);
+        }
+
+        const label = indexDisplayNames[row.symbol]
+          ?? (market === 'tw'
+            ? `${displaySymbol(row.symbol)} ${row.name}`.slice(0, 9)
+            : row.symbol === 'TSM' ? 'TSM 台積電ADR' : row.symbol);
         const tone = row.up ? upColor : downColor;
         const arrow = row.up ? '▲' : '▼';
 
-        g.fillStyle = '#d9e7f2';
+        g.fillStyle = isIndex ? '#ffd56b' : '#d9e7f2';
         g.font = 'bold 24px "Microsoft JhengHei", "Segoe UI", sans-serif';
         g.fillText(label, x0, 46);
 
         g.fillStyle = '#ffffff';
-        g.font = 'bold 36px "Consolas", "Segoe UI", monospace';
+        g.font = 'bold 35px "Consolas", "Segoe UI", monospace';
         g.fillText(row.value.replace(' 點', ''), x0, 102);
 
         // Colored pill for % change

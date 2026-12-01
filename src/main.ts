@@ -7,6 +7,8 @@ import {
   twBoardGroups,
   twBoardSymbols,
   twMarketRows,
+  usSectorBoardData,
+  usSectorSymbols,
 } from './market-board';
 import { createRoom } from './room';
 import type { RaidEvent, RoomTarget, WeaponId } from './room';
@@ -210,6 +212,8 @@ const boardRowsByMarket: Record<MarketMode, ReturnType<typeof marketRows>> = {
   us: marketRows(),
   tw: twMarketRows(),
 };
+let usSectorsState = usSectorBoardData();
+let sectorPollBatchToggle = false;
 const boardFeedByMarket: Record<MarketMode, Record<string, UpstreamQuote>> = { us: {}, tw: {} };
 let boardNeedsPaint = true;
 let room: ReturnType<typeof createRoom> | undefined;
@@ -504,6 +508,10 @@ async function pollQuotes() {
     const marketSubs = Array.from(subscribedSymbols).filter(s =>
       targetMarket === 'tw' ? isTwSymbol(s) : !isTwSymbol(s),
     );
+    const sectorHalf = targetMarket === 'us'
+      ? (sectorPollBatchToggle = !sectorPollBatchToggle,
+         sectorPollBatchToggle ? usSectorSymbols.slice(0, 28) : usSectorSymbols.slice(28))
+      : [];
     const extra = Array.from(
       new Set<string>([
         selectedStockByMarket[targetMarket],
@@ -511,6 +519,7 @@ async function pollQuotes() {
         ...targetBoardSymbols,
         ...leagueSymbols,
         ...heldSymbols(engineSnap),
+        ...sectorHalf,
         ...marketSubs,
       ]),
     ).slice(0, 56);
@@ -523,14 +532,19 @@ async function pollQuotes() {
     const data = (await res.json()) as QuotesResponse;
     if (!data?.available) return;
     const feed = boardFeedByMarket[targetMarket];
-    for (const symbol of targetBoardSymbols) {
+    const feedWatchList = targetMarket === 'tw' ? targetBoardSymbols : [...targetBoardSymbols, ...usSectorSymbols];
+    for (const symbol of feedWatchList) {
       const quote = data.quotes?.[symbol];
       if (quote && Number.isFinite(quote.price) && quote.price > 0 && Number.isFinite(quote.changePercent)
           && quote.marketTime >= (feed[symbol]?.marketTime ?? 0)) feed[symbol] = quote;
     }
     const nextRows = targetMarket === 'tw' ? twMarketRows(feed) : marketRows(feed);
-    if (JSON.stringify(nextRows) !== JSON.stringify(boardRowsByMarket[targetMarket])) {
+    const nextSectors = targetMarket === 'us' ? usSectorBoardData(feed) : undefined;
+    const rowsChanged = JSON.stringify(nextRows) !== JSON.stringify(boardRowsByMarket[targetMarket]);
+    const sectorsChanged = nextSectors !== undefined && JSON.stringify(nextSectors) !== JSON.stringify(usSectorsState);
+    if (rowsChanged || sectorsChanged) {
       boardRowsByMarket[targetMarket] = nextRows;
+      if (nextSectors) usSectorsState = nextSectors;
       if (targetMarket === activeMarket) {
         boardNeedsPaint = true;
         if (panel === 'wall') renderWall();
@@ -1261,7 +1275,7 @@ function render() {
     }
   }
   if (room && boardNeedsPaint) {
-    room.setMarketBoard(boardRowsByMarket[activeMarket], activeMarket);
+    room.setMarketBoard(boardRowsByMarket[activeMarket], activeMarket, usSectorsState);
     boardNeedsPaint = false;
   }
   room?.setQuotes(quotes, stock);
@@ -1645,6 +1659,45 @@ function action(label: string, fn:()=>void, primary=false) {
 }
 
 function renderWall() {
+  if (activeMarket === 'us') {
+    const grid = node('div', '', 'sector-wall-grid');
+    for (const sector of usSectorsState) {
+      const card = node('section', '', 'sector-card');
+      card.style.setProperty('--sec-accent', sector.accent);
+      const head = node('div', '', 'sector-card-head');
+      const leftTitle = node('div', '', 'sector-card-title');
+      leftTitle.append(node('small', sector.code), node('h3', sector.name));
+      head.append(
+        leftTitle,
+        node('span', sector.avgPercentText, `sector-avg ${sector.up ? 'up' : 'down'}`),
+      );
+      card.append(head);
+
+      for (const r of sector.rows) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'sector-stock-row';
+        btn.title = `點擊開啟 ${r.symbol} (${r.name}) 交易終端`;
+        btn.onclick = () => selectStock(r.symbol, true);
+        btn.append(
+          node('strong', `${r.rank} ${r.symbol}`),
+          node('b', '$' + r.value),
+          node('span', r.name, 'sector-zh'),
+          node('span', r.percent, r.up ? 'up' : 'down'),
+        );
+        card.append(btn);
+      }
+      grid.append(card);
+    }
+    const note = node(
+      'p',
+      '🇺🇸 美股 S&P 500 十一大 GICS 產業板塊 × 各板塊前五大市值權值股（共 55 檔）· 點擊任一檔股票可直接開啟下單終端！',
+      'wall-note',
+    );
+    content.replaceChildren(grid, note);
+    return;
+  }
+
   const grid = node('div', '', 'market-wall');
   const rows = boardRowsByMarket[activeMarket];
   const groups = activeBoardGroups();
@@ -1665,9 +1718,7 @@ function renderWall() {
     }
     grid.append(section);
   });
-  const wallNote = activeMarket === 'tw'
-    ? 'Yahoo Finance · 台股以新台幣計（紅漲綠跌），加權指數以點計。報價時間為台北時間。'
-    : 'Yahoo Finance · 美股以美元計（綠漲紅跌），指數以點計。前十名依遊戲市值名錄，同公司取一檔。報價時間皆為美東時間。';
+  const wallNote = 'Yahoo Finance · 台股以新台幣計（紅漲綠跌），加權指數以點計。報價時間為台北時間。';
   content.replaceChildren(grid, node('p', wallNote, 'wall-note'));
 }
 
@@ -1985,7 +2036,7 @@ function openPanel(next: Panel) {
   if (document.pointerLockElement) document.exitPointerLock();
   panel = next; content.replaceChildren();
   const [eyebrowText, titleText] = next === 'wall'
-    ? ['MARKET MONITOR', activeMarket === 'tw' ? '台股行情巨幕' : '美股行情巨幕']
+    ? ['MARKET MONITOR', activeMarket === 'tw' ? '台股行情巨幕' : '美股 11 大產業板塊巨幕（各前五大權值股）']
     : headings[next];
   get('dialog-eyebrow').textContent = eyebrowText;
   get('dialog-title').textContent = titleText;
@@ -3091,6 +3142,7 @@ function runScenarioTick(now: number) {
     ...activeCoreSymbols(),
     ...activeMonitorSymbols(),
     ...activeBoardSymbols(),
+    ...(activeMarket === 'us' ? usSectorSymbols : []),
     stock,
     ...heldSymbols(engine.snapshot()),
     ...activeLeague().getWatchedSymbols(),
@@ -3106,23 +3158,43 @@ function runScenarioTick(now: number) {
   lastAutoTickTimeByMarket[activeMarket] = tickTime;
   engine.setMarket('open', tickTime);
   const feed = boardFeedByMarket[activeMarket];
+  const boardWatchSet = new Set<string>([
+    ...activeBoardSymbols(),
+    ...(activeMarket === 'us' ? usSectorSymbols : []),
+  ]);
 
+  let pctAccum = 0;
+  let pctCount = 0;
   for (const sym of syms) {
     const px = res.prices[sym];
     if (!px || !Number.isFinite(px) || px <= 0) continue;
     const base = anchor[activeMarket].scenario[sym] ?? px;
     liveMarks[sym] = px;
     engine.tick({ symbol: sym, price: px, time: tickTime }, tickTime);
-    if (activeBoardSymbols().includes(sym)) {
+    const chgPct = base > 0 ? ((px / base) - 1) * 100 : 0;
+    pctAccum += chgPct;
+    pctCount += 1;
+    if (boardWatchSet.has(sym)) {
       feed[sym] = {
         price: px,
         regularClose: base,
         referenceClose: base,
-        changePercent: base > 0 ? ((px / base) - 1) * 100 : 0,
+        changePercent: chgPct,
         marketTime: now,
         series: [],
       };
     }
+  }
+  const avgIdxChg = pctCount > 0 ? pctAccum / pctCount : 0;
+  if (activeMarket === 'us') {
+    for (const [idxSym, basePts, beta] of [['^GSPC', 7297.49, 1.0], ['^IXIC', 24129.5, 1.25], ['^SOX', 9186.71, 1.65]] as const) {
+      const chg = avgIdxChg * beta;
+      feed[idxSym] = { price: Math.round(basePts * (1 + chg / 100) * 100) / 100, regularClose: basePts, referenceClose: basePts, changePercent: chg, marketTime: now, series: [] };
+    }
+    usSectorsState = usSectorBoardData(feed);
+  } else {
+    const baseTwii = 22500;
+    feed['^TWII'] = { price: Math.round(baseTwii * (1 + avgIdxChg / 100) * 100) / 100, regularClose: baseTwii, referenceClose: baseTwii, changePercent: avgIdxChg, marketTime: now, series: [] };
   }
   boardRowsByMarket[activeMarket] = activeMarket === 'tw' ? twMarketRows(feed) : marketRows(feed);
   boardNeedsPaint = true;
@@ -3168,11 +3240,18 @@ window.setInterval(()=>{
         ...activeCoreSymbols(),
         ...activeMonitorSymbols(),
         ...activeBoardSymbols(),
+        ...(activeMarket === 'us' ? usSectorSymbols : []),
         stock,
         ...heldSymbols(engine.snapshot()),
         ...activeLeague().getWatchedSymbols(),
       ]);
       const feed = boardFeedByMarket[activeMarket];
+      const boardWatchSet = new Set<string>([
+        ...activeBoardSymbols(),
+        ...(activeMarket === 'us' ? usSectorSymbols : []),
+      ]);
+      let pctAccum = 0;
+      let pctCount = 0;
       for (const sym of syms) {
         if (sym.startsWith('^')) continue;
         const inst = isTwSymbol(sym) ? getTwInstrument(sym) : getInstrument(sym);
@@ -3184,18 +3263,33 @@ window.setInterval(()=>{
         anchor[activeMarket].practice[sym] ??= cur;
         const base = anchor[activeMarket].practice[sym]!;
         engine.tick({ symbol: sym, price: nextPx, time: tickTime }, tickTime);
-        if (activeBoardSymbols().includes(sym)) {
+        const chgPct = base > 0 ? ((nextPx / base) - 1) * 100 : 0;
+        pctAccum += chgPct;
+        pctCount += 1;
+        if (boardWatchSet.has(sym)) {
           feed[sym] = {
             price: nextPx,
             regularClose: base,
             referenceClose: base,
-            changePercent: base > 0 ? ((nextPx / base) - 1) * 100 : 0,
+            changePercent: chgPct,
             marketTime: now,
             series: [],
           };
         }
       }
+      const avgIdxChg = pctCount > 0 ? pctAccum / pctCount : 0;
+      if (activeMarket === 'us') {
+        for (const [idxSym, basePts, beta] of [['^GSPC', 7297.49, 1.0], ['^IXIC', 24129.5, 1.25], ['^SOX', 9186.71, 1.65]] as const) {
+          const chg = avgIdxChg * beta;
+          feed[idxSym] = { price: Math.round(basePts * (1 + chg / 100) * 100) / 100, regularClose: basePts, referenceClose: basePts, changePercent: chg, marketTime: now, series: [] };
+        }
+        usSectorsState = usSectorBoardData(feed);
+      } else {
+        const baseTwii = 22500;
+        feed['^TWII'] = { price: Math.round(baseTwii * (1 + avgIdxChg / 100) * 100) / 100, regularClose: baseTwii, referenceClose: baseTwii, changePercent: avgIdxChg, marketTime: now, series: [] };
+      }
       boardRowsByMarket[activeMarket] = activeMarket === 'tw' ? twMarketRows(feed) : marketRows(feed);
+      if (panel === 'wall') renderWall();
       boardNeedsPaint = true;
     }
   } else if (mode === 'auto') {
