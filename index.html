@@ -44,6 +44,13 @@
       <section class="room-panel" aria-label="第一人稱交易室">
         <div class="scene-view">
           <div id="room"></div>
+          <div class="phone-draw" id="phone-draw" hidden aria-hidden="true">
+            <div class="phone-hand"></div>
+            <div class="phone-case">
+              <div class="phone-display"><small>華西街操盤手</small><b>交易終端</b><span id="phone-ticker"></span></div>
+            </div>
+            <div class="phone-thumb"></div>
+          </div>
           <div class="scene-shadow"></div>
           <div class="panic-overlay" id="panic-overlay" hidden></div>
           <div class="floating-fx" id="floating-fx" aria-hidden="true"></div>
@@ -98,6 +105,7 @@
               <p class="npc-whisper" id="npc-whisper" hidden></p>
             </div>
             <div class="scene-actions">
+              <button type="button" class="quick-terminal" id="phone-order" aria-keyshortcuts="P"><kbd>P</kbd> 手機下單</button>
               <button type="button" class="quick-terminal" id="quick-terminal" hidden>交易終端</button>
               <button class="enter" id="enter"><kbd>E</kbd> <span id="enter-label">使用交易終端</span> <span aria-hidden="true">↗</span></button>
             </div>

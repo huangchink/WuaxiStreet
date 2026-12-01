@@ -336,6 +336,7 @@ function setWhisper(text: string, durationMs = 7000) {
 }
 
 function setScene(next: SceneId) {
+  cancelPhoneDraw();
   activeScene = next;
   room?.setScene(next);
   render();
@@ -962,6 +963,7 @@ function equipWeapon(next: WeaponId, toggleSame = false) {
 }
 
 function triggerRetailRaid(reason: string) {
+  cancelPhoneDraw();
   raidReasonText = reason;
   lastRaidEventText = `⚠️ 6 名賠破 ${RAID_TRIGGER_RETURN_PCT}% 的憤怒散戶剛踹開後門衝進交易大廳！`;
   if (dialog.open) closePanel();
@@ -1371,6 +1373,32 @@ function render() {
   if (panel === 'terminal') renderTerminal();
   if (panel === 'book' || panel === 'summary') renderBook();
   if (panel === 'pk') renderPkLeaderboard(standings);
+}
+
+const phoneProp = get('phone-draw');
+let phoneDraw: Animation | null = null;
+
+function cancelPhoneDraw() {
+  if (!phoneDraw) return;
+  phoneDraw.onfinish = null;
+  phoneDraw.cancel();
+  phoneDraw = null;
+  phoneProp.hidden = true;
+  room?.setEnabled(!dialog.open);
+}
+
+function openPhoneTerminal() {
+  if (dialog.open || phoneDraw) return;
+  if (reducedMotion()) { openPanel('terminal'); return; }
+  room?.setEnabled(false);
+  get('phone-ticker').textContent = stock;
+  phoneProp.hidden = false;
+  phoneDraw = phoneProp.animate([
+    { transform: 'translate(48%, 155%) rotate(32deg)' },
+    { transform: 'translate(0, -2%) rotate(-4deg)', offset: 0.72 },
+    { transform: 'translate(0, 0) rotate(-2deg)' },
+  ], { duration: 560, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'both' });
+  phoneDraw.onfinish = () => openPanel('terminal');
 }
 
 function closePanel() { if (dialog.open) dialog.close(); }
@@ -2044,6 +2072,7 @@ function renderMap() {
 }
 
 function openPanel(next: Panel) {
+  cancelPhoneDraw();
   room?.setEnabled(false);
   if (document.pointerLockElement) document.exitPointerLock();
   panel = next; content.replaceChildren();
@@ -2089,7 +2118,7 @@ function openPanel(next: Panel) {
     },true)); content.append(buttons);
   }
   if (next === 'help') {
-    content.innerHTML = `<ol class="guide-list"><li>點擊畫面進入第一人稱視角。WASD 移動、滑鼠轉頭、按 <strong>M</strong> 開啟「信義區立體導覽地圖」、按 F 全螢幕、按 Tab 開關帳本、按 Shift 查看 PK 戰績榜。</li><li>支援「🇺🇸 美股 USD（市值前 3,000＋ETF前10）」與「🇹🇼 台股 TWD（上市／上櫃／台股ETF，紅漲綠跌）」雙市場切換！</li><li>若場上任一位操盤手單輪績效跌至 ${RAID_TRIGGER_RETURN_PCT}%，憤怒散戶將衝進交易室！按 1 裝備手槍、按 2 拿西瓜刀反擊；若護盾 HP 被打到歸零，將被抬進「🚑 信義區急診室」、強制市價平倉並扣除 NT$30,000 醫藥維修費！</li><li>休市放假時後方電梯解鎖，可下樓逛台北夜市喝珍奶、吃雞排、玩夾娃娃機！</li></ol>`;
+    content.innerHTML = `<ol class="guide-list"><li>點擊畫面進入第一人稱視角。WASD 移動、滑鼠轉頭、按 <strong>P</strong> 掏出手機原地下單、按 <strong>M</strong> 開啟「信義區立體導覽地圖」、按 F 全螢幕、按 Tab 開關帳本、按 Shift 查看 PK 戰績榜。</li><li>支援「🇺🇸 美股 USD（市值前 3,000＋ETF前10）」與「🇹🇼 台股 TWD（上市／上櫃／台股ETF，紅漲綠跌）」雙市場切換！</li><li>若場上任一位操盤手單輪績效跌至 ${RAID_TRIGGER_RETURN_PCT}%，憤怒散戶將衝進交易室！按 1 裝備手槍、按 2 拿西瓜刀反擊；若護盾 HP 被打到歸零，將被抬進「🚑 信義區急診室」、強制市價平倉並扣除 NT$30,000 醫藥維修費！</li><li>休市放假時後方電梯解鎖，可下樓逛台北夜市喝珍奶、吃雞排、玩夾娃娃機！</li></ol>`;
   }
   if (next === 'mode') { showModes(); void refreshStatus(); }
 }
@@ -2969,6 +2998,7 @@ get('enter').onclick=()=>{
   else setScene('floor');
 };
 get('quick-terminal').onclick=()=>openPanel('terminal');
+get('phone-order').onclick = openPhoneTerminal;
 get('help').onclick=()=>openPanel('help');
 get('book').onclick=()=>openPanel('book');
 get('hud-book').onclick=()=>openPanel('book');
@@ -3061,6 +3091,15 @@ window.addEventListener('keydown', event => {
   const el = event.target;
   const isEditable = el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
   if (event.altKey || event.metaKey || event.ctrlKey || event.repeat) return;
+  if (phoneDraw) {
+    if (event.code === 'Escape') { event.preventDefault(); cancelPhoneDraw(); }
+    return;
+  }
+  if (event.code === 'KeyP' && !isEditable && !dialog.open && !event.isComposing) {
+    event.preventDefault();
+    openPhoneTerminal();
+    return;
+  }
   if (event.key === 'Shift' && !isEditable) {
     event.preventDefault();
     if (panel === 'pk' && dialog.open) closePanel();
