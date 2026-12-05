@@ -1,10 +1,16 @@
 import { defineConfig } from 'vite';
 import { quoteReader } from './server/quotes.mjs';
+import { createLeaderboardStore, handleLeaderboardHttp } from './server/leaderboard.mjs';
 
 function quotesApiPlugin() {
   const readQuotes = quoteReader();
+  const leaderboard = createLeaderboardStore();
   const middleware = async (req, res, next) => {
     const urlObj = new URL(req.url ?? '/', 'http://localhost');
+    if (urlObj.pathname === '/api/leaderboard') {
+      await handleLeaderboardHttp(req, res, leaderboard);
+      return;
+    }
     if (urlObj.pathname !== '/api/quotes') {
       next();
       return;

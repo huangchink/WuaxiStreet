@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { getZhezheNewsItem } from './comedy.ts';
 import type { InteractId, NpcId, NpcState, SceneId } from './comedy.ts';
 import type { MarketRows } from './market-board.ts';
@@ -103,6 +104,30 @@ export interface ScreenSurface {
   map: THREE.CanvasTexture;
 }
 
+export interface NightMarketTouristRig {
+  rig: NpcRig;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
+  mode: 'walk' | 'browse';
+  laneX: number;
+  zMin: number;
+  zMax: number;
+  speed: number;
+  dir: 1 | -1;
+  phase: number;
+  name: string;
+  line: string;
+  reactUntil: number;
+  reactLine: string;
+  lastBubbleText: string;
+}
+
+export interface StallVendorRig {
+  rig: NpcRig;
+  phase: number;
+  style: 'cook' | 'wave' | 'shake';
+}
+
 export interface DynamicWorldHandles {
   groups: Record<SceneId, THREE.Group>;
   spots: InteractSpot[];
@@ -119,6 +144,10 @@ export interface DynamicWorldHandles {
   qingliu: NpcRig;
   buffett: NpcRig;
   erDoctor: NpcRig;
+  zhezhe: NpcRig;
+  boss: NpcRig;
+  butler: NpcRig;
+  supercarTurntable: THREE.Group;
   baniniDisplays: ScreenSurface[];
   qingliuDisplay: ScreenSurface;
   buffettDisplays: ScreenSurface[];
@@ -150,6 +179,12 @@ export interface DynamicWorldHandles {
   rooftopFan: THREE.Group;
   champagneGroup: THREE.Group;
   clawHead: THREE.Group;
+  taipeiChiikawa: THREE.Group;
+  nightMarketTourists: NightMarketTouristRig[];
+  nightMarketVendors: StallVendorRig[];
+  nightMarketSteam: THREE.Mesh[];
+  parkedPlayerBike: THREE.Group;
+  dockedBikes: THREE.Group[];
   updateMarquee: (text: string, alarm: boolean) => void;
   updateSkyRing: (rows: MarketRows, market: 'us' | 'tw', alarm: boolean) => void;
   updatePitTraders: (raidActive: boolean) => void;
@@ -239,6 +274,31 @@ function paintNpcBubbleCanvas(canvas: HTMLCanvasElement, state: NpcState): void 
   g.fillStyle = '#f1f0eb';
   g.font = '23px "Microsoft JhengHei", "Segoe UI", sans-serif';
   wrapText(g, state.line, 18, 86, w - 36, 32, 3);
+}
+
+export function paintTouristBubble(
+  tourist: NightMarketTouristRig,
+  text: string,
+  accent = '#ffd56b',
+): void {
+  if (tourist.lastBubbleText === text) return;
+  tourist.lastBubbleText = text;
+  const g = tourist.rig.bubbleCanvas.getContext('2d')!;
+  const { width: w, height: h } = tourist.rig.bubbleCanvas;
+  g.fillStyle = '#13171e';
+  g.fillRect(0, 0, w, h);
+  g.strokeStyle = accent;
+  g.lineWidth = 6;
+  g.strokeRect(3, 3, w - 6, h - 6);
+  g.fillStyle = '#1e2430';
+  g.fillRect(6, 6, w - 12, 44);
+  g.fillStyle = accent;
+  g.font = 'bold 23px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  g.fillText(`🏮 ${tourist.name}`, 18, 36);
+  g.fillStyle = '#f5f4ef';
+  g.font = '23px "Microsoft JhengHei", "Segoe UI", sans-serif';
+  wrapText(g, text, 18, 84, w - 36, 32, 3);
+  tourist.rig.bubbleMap.needsUpdate = true;
 }
 
 export function paintRaiderBubble(raider: RaiderRig, subdued = false): void {
@@ -618,6 +678,162 @@ function createNpcRig(
   };
 }
 
+function createTouristRig(
+  kit: RoomBuildKit,
+  parent: THREE.Object3D,
+  options: {
+    shirt: number;
+    pants: number;
+    skin: number;
+    hair: number;
+    cap?: number;
+    backpack?: number;
+    longHair?: boolean;
+    handProp?: 'boba' | 'phone' | 'skewer' | 'none';
+  },
+): { rig: NpcRig; leftLeg: THREE.Group; rightLeg: THREE.Group } {
+  const root = new THREE.Group();
+  parent.add(root);
+
+  const shirtMat = kit.material(options.shirt, 0.78);
+  const pantsMat = kit.material(options.pants, 0.84);
+  const skinMat = kit.material(options.skin, 0.65);
+  const hairMat = kit.material(options.hair, 0.75);
+  const shoeMat = kit.material(0x1f242b, 0.72);
+  const eyeMat = kit.unlit(0x121619);
+
+  const leftLeg = new THREE.Group();
+  leftLeg.position.set(-0.095, 0.68, 0);
+  root.add(leftLeg);
+  kit.box(0, -0.32, 0, 0.13, 0.64, 0.14, pantsMat, 0, 0, 0, leftLeg);
+  kit.box(0, -0.64, 0.035, 0.135, 0.08, 0.21, shoeMat, 0, 0, 0, leftLeg);
+
+  const rightLeg = new THREE.Group();
+  rightLeg.position.set(0.095, 0.68, 0);
+  root.add(rightLeg);
+  kit.box(0, -0.32, 0, 0.13, 0.64, 0.14, pantsMat, 0, 0, 0, rightLeg);
+  kit.box(0, -0.64, 0.035, 0.135, 0.08, 0.21, shoeMat, 0, 0, 0, rightLeg);
+
+  // Torso
+  kit.box(0, 0.98, 0, 0.36, 0.56, 0.21, shirtMat, 0, 0, 0, root);
+  if (options.backpack !== undefined) {
+    kit.box(0, 0.99, -0.17, 0.26, 0.36, 0.14, kit.material(options.backpack, 0.78), 0, 0, 0, root);
+  }
+
+  // Head
+  const head = new THREE.Group();
+  head.position.set(0, 1.42, 0);
+  root.add(head);
+  kit.box(0, 0, 0, 0.25, 0.26, 0.25, skinMat, 0, 0, 0, head);
+  kit.box(0, 0.11, -0.01, 0.27, 0.10, 0.27, hairMat, 0, 0, 0, head);
+  if (options.longHair) {
+    kit.box(0, -0.10, -0.13, 0.28, 0.40, 0.10, hairMat, 0, 0, 0, head);
+  }
+  if (options.cap !== undefined) {
+    const capMat = kit.material(options.cap, 0.7);
+    kit.box(0, 0.15, 0.01, 0.28, 0.07, 0.28, capMat, 0, 0, 0, head);
+    kit.box(0, 0.12, 0.17, 0.24, 0.025, 0.14, capMat, 0, 0, 0, head);
+  }
+  kit.box(-0.055, 0.01, 0.128, 0.03, 0.03, 0.01, eyeMat, 0, 0, 0, head);
+  kit.box(0.055, 0.01, 0.128, 0.03, 0.03, 0.01, eyeMat, 0, 0, 0, head);
+
+  const leftArm = new THREE.Group();
+  leftArm.position.set(-0.23, 1.22, 0);
+  root.add(leftArm);
+  kit.box(0, -0.21, 0, 0.10, 0.44, 0.10, shirtMat, 0, 0, 0, leftArm);
+  kit.box(0, -0.45, 0, 0.085, 0.085, 0.085, skinMat, 0, 0, 0, leftArm);
+
+  const rightArm = new THREE.Group();
+  rightArm.position.set(0.23, 1.22, 0);
+  root.add(rightArm);
+  kit.box(0, -0.21, 0, 0.10, 0.44, 0.10, shirtMat, 0, 0, 0, rightArm);
+  kit.box(0, -0.45, 0, 0.085, 0.085, 0.085, skinMat, 0, 0, 0, rightArm);
+
+  if (options.handProp === 'boba') {
+    kit.mesh(new THREE.CylinderGeometry(0.042, 0.032, 0.14, 10), kit.material(0xf2d194, 0.45), 0, -0.44, 0.09, rightArm);
+    kit.rod(0, -0.37, 0.09, 0, -0.29, 0.09, 0.006, kit.unlit(0x282828), rightArm);
+  } else if (options.handProp === 'phone') {
+    kit.box(0, -0.45, 0.10, 0.08, 0.02, 0.14, kit.unlit(0x6bd4ff), 0, -0.45, 0, rightArm);
+  } else if (options.handProp === 'skewer') {
+    kit.rod(0, -0.45, 0.05, 0, -0.45, 0.25, 0.008, kit.material(0xd2a86e, 0.7), rightArm);
+    kit.box(0, -0.45, 0.19, 0.06, 0.05, 0.10, kit.material(0xd96b27, 0.65), 0, 0, 0, rightArm);
+  }
+
+  const bubbleCanvas = kit.canvasOf(512, 184);
+  const bubbleMap = kit.texture(bubbleCanvas);
+  const bubbleMat = kit.keep(new THREE.MeshBasicMaterial({ map: bubbleMap, side: THREE.DoubleSide }));
+  const bubbleMesh = kit.mesh(new THREE.PlaneGeometry(1.36, 0.49), bubbleMat, 0, 1.96, 0, root);
+  bubbleMesh.visible = false;
+
+  return {
+    rig: {
+      id: 'ahzhe',
+      root,
+      leftArm,
+      rightArm,
+      head,
+      bubbleMesh,
+      bubbleCanvas,
+      bubbleMap,
+      props: {},
+      lastKey: '',
+    },
+    leftLeg,
+    rightLeg,
+  };
+}
+
+function buildYouBikeMesh(kit: RoomBuildKit, parent: THREE.Object3D): THREE.Group {
+  const bike = new THREE.Group();
+  parent.add(bike);
+
+  const ybYellow = kit.material(0xf6c91c, 0.35, 0.25);
+  const ybWhite = kit.material(0xf3f5f1, 0.38, 0.15);
+  const tireMat = kit.material(0x202428, 0.85, 0.05);
+  const rimMat = kit.material(0x9ca5ad, 0.35, 0.65);
+  const darkSeatMat = kit.material(0x1b1e22, 0.72, 0.1);
+
+  for (const wz of [-0.52, 0.52]) {
+    const tire = kit.mesh(new THREE.TorusGeometry(0.28, 0.042, 8, 18), tireMat, 0, 0.32, wz, bike);
+    tire.rotation.y = Math.PI / 2;
+    const rim = kit.mesh(new THREE.TorusGeometry(0.22, 0.016, 6, 16), rimMat, 0, 0.32, wz, bike);
+    rim.rotation.y = Math.PI / 2;
+    const hub = kit.mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.09, 10), rimMat, 0, 0.32, wz, bike);
+    hub.rotation.z = Math.PI / 2;
+    kit.rod(0, 0.10, wz, 0, 0.54, wz, 0.008, rimMat, bike);
+    kit.rod(0, 0.32, wz - 0.22, 0, 0.32, wz + 0.22, 0.008, rimMat, bike);
+  }
+
+  // Signature YouBike 2.0 white step-through frame + bright yellow front fork & rear stays
+  kit.rod(0, 0.32, -0.52, 0, 0.78, -0.36, 0.024, ybYellow, bike); // Front fork
+  kit.rod(0, 0.78, -0.36, 0, 1.04, -0.30, 0.022, ybWhite, bike);  // Stem column
+  kit.rod(0, 0.68, -0.38, 0, 0.34, 0.06, 0.030, ybWhite, bike);   // Main step-through tube
+  kit.rod(0, 0.34, 0.06, 0, 0.80, 0.22, 0.026, ybWhite, bike);    // Seat tube
+  kit.rod(0, 0.34, 0.06, 0, 0.32, 0.52, 0.020, ybYellow, bike);   // Chainstay
+  kit.rod(0, 0.66, 0.18, 0, 0.32, 0.52, 0.018, ybYellow, bike);   // Seatstay
+  kit.box(0, 0.65, 0.44, 0.16, 0.03, 0.32, ybYellow, 0, 0, 0, bike); // Rear carrier
+
+  // Seat + pedals
+  kit.rod(0, 0.80, 0.22, 0, 0.92, 0.24, 0.016, rimMat, bike);
+  kit.box(0, 0.94, 0.25, 0.14, 0.055, 0.24, darkSeatMat, 0, 0, 0, bike);
+  kit.box(0, 0.34, 0.06, 0.24, 0.03, 0.04, rimMat, 0, 0, 0, bike);
+  kit.box(-0.14, 0.24, 0.06, 0.09, 0.024, 0.07, darkSeatMat, 0, 0, 0, bike);
+  kit.box(0.14, 0.44, 0.06, 0.09, 0.024, 0.07, darkSeatMat, 0, 0, 0, bike);
+
+  // Handlebar, grips, bell, front headlight & signature basket
+  kit.rod(-0.24, 1.05, -0.28, 0.24, 1.05, -0.28, 0.015, rimMat, bike);
+  kit.box(-0.22, 1.05, -0.28, 0.11, 0.034, 0.034, darkSeatMat, 0, 0, 0, bike);
+  kit.box(0.22, 1.05, -0.28, 0.11, 0.034, 0.034, darkSeatMat, 0, 0, 0, bike);
+  kit.mesh(new THREE.CylinderGeometry(0.022, 0.025, 0.025, 10), rimMat, 0.13, 1.08, -0.28, bike);
+  kit.box(0, 0.83, -0.49, 0.29, 0.21, 0.23, rimMat, 0, 0, 0, bike);
+  kit.box(0, 0.84, -0.49, 0.25, 0.18, 0.19, kit.material(0x2d3338, 0.7), 0, 0, 0, bike);
+  kit.box(0, 0.82, -0.61, 0.24, 0.10, 0.02, kit.unlit(0xf6c91c), 0, 0, 0, bike);
+  kit.box(0, 0.64, -0.45, 0.06, 0.05, 0.06, kit.unlit(0xfff4c2), 0, 0, 0, bike);
+  kit.box(0, 0.64, 0.62, 0.06, 0.05, 0.03, kit.unlit(0xff4238), 0, 0, 0, bike);
+
+  return bike;
+}
+
 export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): DynamicWorldHandles {
   const spots: InteractSpot[] = [];
 
@@ -628,9 +844,10 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     yacht: new THREE.Group(),
     park: new THREE.Group(),
     er: new THREE.Group(),
+    mansion: new THREE.Group(),
   };
   groups.floor.name = 'scene-floor';
-  for (const id of ['floor', 'rooftop', 'taipei', 'yacht', 'park', 'er'] as const) {
+  for (const id of ['floor', 'rooftop', 'taipei', 'yacht', 'park', 'er', 'mansion'] as const) {
     groups[id].visible = id === 'floor';
     scene.add(groups[id]);
   }
@@ -1214,7 +1431,29 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     floor,
   ).rotation.y = -Math.PI / 2;
 
+  // 3D Pink-Suit Analyst Zhezhe NPC in front of 190" Zhezhe News TV
+  const zhezhe = createNpcRig(kit, floor, 'zhezhe', {
+    shirt: 0xe86fa5,
+    pants: 0xd95692,
+    skin: 0xf1c2a0,
+    hair: 0x1e2024,
+    tie: 0xffe066,
+  });
+  zhezhe.root.position.set(9.45, 0, 2.25);
+  zhezhe.root.rotation.y = -Math.PI / 2;
+
   spots.push(
+    {
+      id: 'npc-zhezhe',
+      label: '跟哲哲對話（領取0050信仰加持／催加碼）',
+      scene: 'floor',
+      anchor: zhezhe.root,
+      yOffset: 1.2,
+      x: 9.45,
+      y: 1.2,
+      z: 2.25,
+      radius: 2.9,
+    },
     {
       id: 'tv-news',
       label: '📺 收看財經快訊：哲哲經典梗圖輪播',
@@ -1295,8 +1534,8 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
   kit.rod(7.5, 0.03, 7.4, 7.5, 0.62, 7.4, 0.01, paleIron, floor);
   kit.box(7.56, 0.56, 7.4, 0.12, 0.08, 0.015, kit.material(0xdc4a3e, 0.6), 0, 0, 0, floor);
   kit.mesh(new THREE.SphereGeometry(0.026, 8, 8), kit.material(0xffffff, 0.4), 8.95, 0.04, 7.4, floor);
-  // Boss figure with putter
-  const bossRig = createNpcRig(kit, floor, 'senpai', {
+  // Interactive CEO Boss figure with putter inside Fishbowl Office
+  const bossRig = createNpcRig(kit, floor, 'boss', {
     shirt: 0x202938,
     pants: 0x161a20,
     skin: 0xe8bfa0,
@@ -1305,10 +1544,18 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
   });
   bossRig.root.position.set(9.65, 0, 7.4);
   bossRig.root.rotation.y = -Math.PI / 2;
-  bossRig.bubbleCanvas.width = 512;
-  paintSignCanvas(bossRig.bubbleCanvas, '總裁（果嶺推桿中）', '「風險你們扛，獎金我來領！」', '#f2cf7e');
-  bossRig.bubbleMap.needsUpdate = true;
   kit.rod(0.05, -0.45, 0.05, 0.05, -1.16, 0.38, 0.01, paleIron, bossRig.rightArm);
+  spots.push({
+    id: 'npc-boss',
+    label: '晉見董事長 Jenson（PK #1 領分紅／檢討績效）',
+    scene: 'floor',
+    anchor: bossRig.root,
+    yOffset: 1.2,
+    x: 9.65,
+    y: 1.2,
+    z: 7.4,
+    radius: 2.9,
+  });
 
   // Industrial Paper Shredder (7.35, 0, 9.8)
   kit.box(7.35, 0.44, 9.8, 0.66, 0.88, 0.52, shell, 0, 0, 0, floor);
@@ -2091,159 +2338,588 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
   // 2B. TAIPEI XINYI STREET & NIGHT MARKET SCENE (Holiday Outing!)
   // =========================================================================
   const taipei = groups.taipei;
-  const taipeiSkyF = kit.mesh(new THREE.PlaneGeometry(89, 24, 18, 3), kit.skyWallMat, 0, 6.2, -33, taipei);
+  const taipeiSkyF = kit.mesh(new THREE.PlaneGeometry(128, 36, 20, 4), kit.skyWallMat, 0, 10.0, -72, taipei);
   taipeiSkyF.rotation.y = 0;
-  const taipeiSkyL = kit.mesh(new THREE.PlaneGeometry(90, 24, 18, 3), kit.skyWallMat, -34, 6.2, -2, taipei);
+  const taipeiSkyL = kit.mesh(new THREE.PlaneGeometry(130, 36, 20, 4), kit.skyWallMat, -48, 10.0, -16, taipei);
   taipeiSkyL.rotation.y = Math.PI / 2;
-  const taipeiSkyR = kit.mesh(new THREE.PlaneGeometry(90, 24, 18, 3), kit.skyWallMat, 34, 6.2, -2, taipei);
+  const taipeiSkyR = kit.mesh(new THREE.PlaneGeometry(130, 36, 20, 4), kit.skyWallMat, 48, 10.0, -16, taipei);
   taipeiSkyR.rotation.y = -Math.PI / 2;
 
-  kit.box(0, -0.14, 0, 24, 0.24, 24, kit.material(0x282d33, 0.96), 0, 0, 0, taipei);
-  kit.box(0, 0.01, 0, 4.9, 0.04, 13.0, kit.material(0x32373e, 0.94), 0, 0, 0, taipei);
+  // Extended 52m night market street base (Z: -40 .. +12, center Z = -14)
+  kit.box(0, -0.14, -14, 38, 0.24, 58, kit.material(0x23282e, 0.96), 0, 0, 0, taipei);
+  kit.box(0, 0.01, -14, 7.0, 0.04, 52, kit.material(0x30353c, 0.94), 0, 0, 0, taipei);
+  // Subtle emerald YouBike lane carpet down the center + dashed yellow center line
+  kit.box(0, 0.032, -14, 2.2, 0.008, 48, kit.material(0x1f493b, 0.9), 0, 0, 0, taipei);
   const yellowLine = kit.unlit(0xe7be5b);
-  for (let lz = -5.2; lz <= 4.6; lz += 1.6) {
-    kit.box(0, 0.033, lz, 0.12, 0.01, 0.8, yellowLine, 0, 0, 0, taipei);
+  for (let lz = -36; lz <= 8.5; lz += 2.0) {
+    kit.box(0, 0.038, lz, 0.11, 0.008, 0.95, yellowLine, 0, 0, 0, taipei);
   }
-  const sidewalkMat = kit.material(0x5d5750, 0.9);
-  kit.box(-4.65, 0.04, 0, 4.4, 0.1, 13.0, sidewalkMat, 0, 0, 0, taipei);
-  kit.box(4.65, 0.04, 0, 4.4, 0.1, 13.0, sidewalkMat, 0, 0, 0, taipei);
-  kit.box(-6.45, 2.1, 0, 0.4, 4.2, 13.0, darkWall, 0, 0, 0, taipei);
-  kit.box(6.45, 2.1, 0, 0.4, 4.2, 13.0, darkWall, 0, 0, 0, taipei);
-  kit.box(-5.25, 3.6, 0, 2.4, 0.18, 13.0, concrete, 0, 0, 0, taipei);
-  kit.box(5.25, 3.6, 0, 2.4, 0.18, 13.0, concrete, 0, 0, 0, taipei);
+  // Crosswalks near south and north archways
+  for (const cz of [3.2, -34.5]) {
+    for (let cx = -2.7; cx <= 2.7; cx += 0.9) {
+      kit.box(cx, 0.039, cz, 0.42, 0.008, 1.35, warmWhite, 0, 0, 0, taipei);
+    }
+  }
+  const sidewalkMat = kit.material(0x5b554e, 0.9);
+  const curbMat = kit.material(0x78726a, 0.85);
+  kit.box(-5.65, 0.04, -14, 4.3, 0.1, 52, sidewalkMat, 0, 0, 0, taipei);
+  kit.box(5.65, 0.04, -14, 4.3, 0.1, 52, sidewalkMat, 0, 0, 0, taipei);
+  kit.box(-3.55, 0.055, -14, 0.16, 0.11, 52, curbMat, 0, 0, 0, taipei);
+  kit.box(3.55, 0.055, -14, 0.16, 0.11, 52, curbMat, 0, 0, 0, taipei);
 
-  // Iconic 3D Distant Taipei 101 Landmark towering beyond the street (1.4, 0, -24)
+  // Taiwanese arcade building facades & cantilevered eaves along both sides
+  kit.box(-7.65, 2.4, -14, 0.45, 4.8, 52, darkWall, 0, 0, 0, taipei);
+  kit.box(7.65, 2.4, -14, 0.45, 4.8, 52, darkWall, 0, 0, 0, taipei);
+  kit.box(-6.05, 3.85, -14, 3.2, 0.18, 52, concrete, 0, 0, 0, taipei);
+  kit.box(6.05, 3.85, -14, 3.2, 0.18, 52, concrete, 0, 0, 0, taipei);
+
+  // Iconic 3D Distant Taipei 101 Landmark towering beyond the north plaza (1.8, 0, -58)
   const t101Mat = kit.material(0x385f70, 0.42, 0.38);
   const t101Trim = kit.unlit(0x88e0cb);
-  kit.box(1.4, 2.2, -24, 3.8, 4.4, 3.8, t101Mat, 0, 0, 0, taipei);
+  kit.box(1.8, 3.0, -58, 5.2, 6.0, 5.2, t101Mat, 0, 0, 0, taipei);
   for (let tier = 0; tier < 8; tier++) {
-    const ty = 5.2 + tier * 1.95;
-    const w = 3.2 - tier * 0.06;
-    kit.box(1.4, ty, -24, w, 1.75, w, t101Mat, 0, 0, 0, taipei);
-    kit.box(1.4, ty + 0.85, -24, w + 0.16, 0.1, w + 0.16, t101Trim, 0, 0, 0, taipei);
+    const ty = 7.1 + tier * 2.55;
+    const w = 4.4 - tier * 0.08;
+    kit.box(1.8, ty, -58, w, 2.3, w, t101Mat, 0, 0, 0, taipei);
+    kit.box(1.8, ty + 1.12, -58, w + 0.22, 0.12, w + 0.22, t101Trim, 0, 0, 0, taipei);
   }
-  kit.box(1.4, 20.6, -24, 1.6, 1.4, 1.6, t101Mat, 0, 0, 0, taipei);
-  kit.rod(1.4, 21.3, -24, 1.4, 25.5, -24, 0.14, paleIron, taipei);
-  kit.box(1.4, 25.6, -24, 0.25, 0.25, 0.25, kit.unlit(0xff5b57), 0, 0, 0, taipei);
-  kit.box(-9.2, 7.5, -21, 5.2, 15, 4.4, kit.material(0x2a3b4e, 0.55), 0, 0, 0, taipei);
-  kit.box(10.5, 6.2, -20, 4.6, 12.4, 4.2, kit.material(0x314054, 0.55), 0, 0, 0, taipei);
+  kit.box(1.8, 27.6, -58, 2.2, 1.8, 2.2, t101Mat, 0, 0, 0, taipei);
+  kit.rod(1.8, 28.5, -58, 1.8, 34.2, -58, 0.18, paleIron, taipei);
+  kit.box(1.8, 34.4, -58, 0.36, 0.36, 0.36, kit.unlit(0xff5b57), 0, 0, 0, taipei);
+  kit.box(-14.5, 9.5, -52, 6.4, 19, 5.2, kit.material(0x2a3b4e, 0.55), 0, 0, 0, taipei);
+  kit.box(15.2, 8.2, -50, 5.6, 16.4, 4.8, kit.material(0x314054, 0.55), 0, 0, 0, taipei);
+  kit.box(-22.5, 6.8, -46, 4.8, 13.6, 4.6, kit.material(0x233242, 0.6), 0, 0, 0, taipei);
+  kit.box(22.8, 7.4, -47, 5.0, 14.8, 4.8, kit.material(0x253546, 0.6), 0, 0, 0, taipei);
 
-  // Attraction 1: Boba Tea Stand (-4.4, 0, 0.8)
-  kit.box(-4.75, 0.5, 0.8, 1.2, 1.0, 2.2, kit.material(0x3f6b58, 0.65), 0, 0, 0, taipei);
-  kit.box(-4.75, 1.04, 0.8, 1.32, 0.08, 2.3, walnut, 0, 0, 0, taipei);
-  kit.mesh(new THREE.CylinderGeometry(0.08, 0.06, 0.24, 12), kit.material(0xf0cb92, 0.4), -4.38, 1.2, 0.55, taipei);
-  kit.mesh(new THREE.CylinderGeometry(0.08, 0.06, 0.24, 12), kit.material(0xf0cb92, 0.4), -4.38, 1.2, 1.05, taipei);
-  const bobaSign = kit.canvasOf(440, 128);
-  paintSignCanvas(bobaSign, '🧋 正宗台灣手搖飲', '全糖珍奶＋大冰奶 $60（續命神器）', '#73d6aa', '#132820');
-  const bobaSignMesh = kit.mesh(
-    new THREE.PlaneGeometry(1.7, 0.48),
-    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(bobaSign), side: THREE.DoubleSide })),
-    -4.25,
-    2.45,
-    0.8,
-    taipei,
-  );
-  bobaSignMesh.rotation.y = Math.PI / 2;
+  // Night Market South & North Ceremonial Archways (牌樓)
+  const archRedMat = kit.material(0xa82622, 0.55);
+  const archGoldMat = kit.material(0xdcb04c, 0.35, 0.45);
+  const archRoofMat = kit.material(0x1f3644, 0.65);
+  const buildArchway = (az: number, title: string, sub: string, accent: string) => {
+    for (const ax of [-3.72, 3.72]) {
+      kit.box(ax, 2.45, az, 0.44, 4.9, 0.44, archRedMat, 0, 0, 0, taipei);
+      kit.box(ax, 0.25, az, 0.60, 0.5, 0.60, concrete, 0, 0, 0, taipei);
+      kit.box(ax, 4.45, az, 0.56, 0.18, 0.56, archGoldMat, 0, 0, 0, taipei);
+    }
+    kit.box(0, 4.45, az, 8.3, 0.95, 0.52, archRedMat, 0, 0, 0, taipei);
+    kit.box(0, 5.08, az, 9.2, 0.34, 0.95, archRoofMat, 0, 0, 0, taipei);
+    kit.box(0, 5.36, az, 7.8, 0.24, 0.72, archGoldMat, 0, 0, 0, taipei);
+    const signCanvas = kit.canvasOf(720, 144);
+    paintSignCanvas(signCanvas, title, sub, accent, '#2a0e10');
+    const signMat = kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(signCanvas), side: THREE.DoubleSide }));
+    kit.mesh(new THREE.PlaneGeometry(6.4, 1.1), signMat, 0, 4.46, az + 0.28, taipei);
+    const backSign = kit.mesh(new THREE.PlaneGeometry(6.4, 1.1), signMat, 0, 4.46, az - 0.28, taipei);
+    backSign.rotation.y = Math.PI;
+  };
+  buildArchway(1.8, '🏮 華西街・信義觀光夜市', 'HUAXI XINYI NIGHT MARKET · 台灣小吃・夜市遊戲・YouBike', '#ffd56b');
+  buildArchway(-33.5, '🏮 信義夜市北口・101 景觀道', '騎乘 YouBike 2.0 迎風賞台北 101 夜景', '#73d6aa');
+
+  // Overhead Canopy of Glowing Red & Gold Lanterns along the entire market
+  const lanternRed = kit.unlit(0xff4b3e);
+  const lanternGold = kit.unlit(0xffc247);
+  const lanternCord = kit.material(0x1e2024, 0.9);
+  for (let lz = 0.0; lz >= -32.0; lz -= 4.0) {
+    kit.rod(-4.1, 4.55, lz, 4.1, 4.55, lz, 0.015, lanternCord, taipei);
+    const xs = [-2.8, -1.4, 0, 1.4, 2.8];
+    xs.forEach((lx, idx) => {
+      const mat = idx % 2 === 0 ? lanternRed : lanternGold;
+      const ly = 4.38 - Math.abs(lx) * 0.02;
+      kit.mesh(new THREE.SphereGeometry(0.19, 10, 8), mat, lx, ly, lz, taipei);
+      kit.box(lx, ly - 0.22, lz, 0.05, 0.14, 0.05, archGoldMat, 0, 0, 0, taipei);
+    });
+  }
+
+  // Protruding Taiwanese vertical neon side signs
+  const neonSideDefs: Array<{ x: number; z: number; title: string; accent: string; bg: string }> = [
+    { x: -4.15, z: -2.2, title: '🧋 手搖珍奶', accent: '#73d6aa', bg: '#102822' },
+    { x: -4.15, z: -7.2, title: '🐔 脆皮雞排', accent: '#ffa069', bg: '#2b1413' },
+    { x: -4.15, z: -12.6, title: '🧄 深坑臭豆腐', accent: '#ffd56b', bg: '#271e0f' },
+    { x: -4.15, z: -18.2, title: '🦪 古早蚵仔煎', accent: '#ff8a6b', bg: '#281313' },
+    { x: -4.15, z: -23.8, title: '🔥 窯烤胡椒餅', accent: '#ff7043', bg: '#2d150c' },
+    { x: -4.15, z: -29.4, title: '🎈 射氣球神槍', accent: '#ff85d0', bg: '#221029' },
+    { x: 4.15, z: -8.6, title: '🕹️ 保夾娃娃屋', accent: '#62d7ff', bg: '#101d2b' },
+    { x: 4.15, z: -14.2, title: '🧇 爆漿雞蛋糕', accent: '#ffe169', bg: '#2b220d' },
+    { x: 4.15, z: -20.0, title: '🎯 夜市套圈圈', accent: '#9eff8a', bg: '#112615' },
+  ];
+  for (const ns of neonSideDefs) {
+    const c = kit.canvasOf(256, 72);
+    paintSignCanvas(c, ns.title, '', ns.accent, ns.bg);
+    const m = kit.mesh(
+      new THREE.PlaneGeometry(1.15, 0.34),
+      kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(c), side: THREE.DoubleSide })),
+      ns.x,
+      3.35,
+      ns.z,
+      taipei,
+    );
+    m.rotation.y = ns.x < 0 ? Math.PI / 2 : -Math.PI / 2;
+  }
+
+  // Warm ambient night market street lights
+  for (const pz of [4.5, -5.0, -14.5, -23.5, -32.0]) {
+    const streetLight = new THREE.PointLight(0xffb86c, 2.6, 13.5, 1.45);
+    streetLight.position.set(0, 4.0, pz);
+    taipei.add(streetLight);
+  }
+
+  // Helper to build standard Taiwanese night market stalls + vendor NPC
+  const nightMarketVendors: StallVendorRig[] = [];
+  const nightMarketSteam: THREE.Mesh[] = [];
+  const steamMat = kit.keep(new THREE.MeshBasicMaterial({ color: 0xf4f6f8, transparent: true, opacity: 0.45 }));
+
+  const addVendor = (
+    vx: number,
+    vz: number,
+    facingRight: boolean,
+    style: StallVendorRig['style'],
+    shirt: number,
+    apron = true,
+  ) => {
+    const rig = createNpcRig(kit, taipei, 'auntie', {
+      shirt,
+      pants: 0x252b32,
+      skin: 0xe6be9e,
+      hair: 0x232024,
+      apron,
+    });
+    rig.root.position.set(vx, 0.09, vz);
+    rig.root.rotation.y = facingRight ? Math.PI / 2 : -Math.PI / 2;
+    rig.bubbleMesh.visible = false;
+    nightMarketVendors.push({ rig, phase: Math.abs(vz) * 0.7, style });
+  };
+
+  const buildStallShell = (
+    sx: number,
+    sz: number,
+    facingRight: boolean,
+    bodyColor: number,
+    canopyColor: number,
+    title: string,
+    sub: string,
+    accent: string,
+    bg: string,
+  ) => {
+    const dir = facingRight ? 1 : -1;
+    // Counter base & wooden top
+    kit.box(sx, 0.54, sz, 1.25, 0.96, 2.6, kit.material(bodyColor, 0.7), 0, 0, 0, taipei);
+    kit.box(sx + dir * 0.05, 1.06, sz, 1.42, 0.09, 2.75, walnut, 0, 0, 0, taipei);
+    // Support poles + striped canopy awning
+    for (const dz of [-1.22, 1.22]) {
+      kit.rod(sx + dir * 0.56, 1.06, sz + dz, sx + dir * 0.56, 2.95, sz + dz, 0.032, paleIron, taipei);
+    }
+    kit.box(sx + dir * 0.15, 2.98, sz, 1.95, 0.14, 2.9, kit.material(canopyColor, 0.75), 0, 0, dir * -0.14, taipei);
+    // Bright backlit stall menu sign
+    const signCanvas = kit.canvasOf(480, 128);
+    paintSignCanvas(signCanvas, title, sub, accent, bg);
+    const signMesh = kit.mesh(
+      new THREE.PlaneGeometry(2.15, 0.54),
+      kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(signCanvas), side: THREE.DoubleSide })),
+      sx + dir * 0.62,
+      2.48,
+      sz,
+      taipei,
+    );
+    signMesh.rotation.y = facingRight ? Math.PI / 2 : -Math.PI / 2;
+  };
+
+  // =========================================================================
+  // WEST SIDE STALLS (X ≈ -4.85, facing +X)
+  // =========================================================================
+
+  // 1. Boba Tea Stand (Z = -2.2)
+  buildStallShell(-4.85, -2.2, true, 0x2f6853, 0x224e3d, '🧋 正宗台灣手搖飲', '全糖珍奶＋大冰奶 NT$60', '#73d6aa', '#132820');
+  kit.mesh(new THREE.CylinderGeometry(0.08, 0.06, 0.24, 12), kit.material(0xf0cb92, 0.4), -4.4, 1.22, -2.55, taipei);
+  kit.mesh(new THREE.CylinderGeometry(0.08, 0.06, 0.24, 12), kit.material(0xf0cb92, 0.4), -4.4, 1.22, -1.9, taipei);
+  kit.box(-4.45, 1.24, -1.45, 0.28, 0.34, 0.28, paleIron, 0, 0, 0, taipei); // Sealing machine
+  addVendor(-5.65, -2.2, true, 'shake', 0x3b7a62);
   spots.push({
     id: 'boba',
-    label: '🧋 買一杯全糖珍奶大冰奶（喝完爆衝）',
+    label: '🧋 買全糖珍奶大冰奶（NT$60）',
     scene: 'taipei',
-    x: -4.2,
+    x: -4.0,
     y: 1.25,
-    z: 0.8,
-    radius: 2.6,
+    z: -2.2,
+    radius: 2.9,
   });
 
-  // Attraction 2: Crispy Fried Chicken Stall (-4.4, 0, -2.8)
-  kit.box(-4.75, 0.5, -2.8, 1.2, 1.0, 2.3, kit.material(0x88352f, 0.7), 0, 0, 0, taipei);
-  kit.box(-4.75, 1.04, -2.8, 1.32, 0.08, 2.4, kit.material(0xb88f64, 0.6), 0, 0, 0, taipei);
-  for (const lz of [-3.5, -2.8, -2.1]) {
-    kit.mesh(new THREE.SphereGeometry(0.18, 12, 10), kit.unlit(0xf25b49), -4.1, 2.7, lz, taipei);
+  // 2. Crispy Fried Chicken Stall (Z = -7.2)
+  buildStallShell(-4.85, -7.2, true, 0x8f332c, 0xb54434, '🐔 豪大脆皮雞排攤', '比臉大雞排 NT$85 · 要切小辣', '#ffa069', '#2b1413');
+  kit.box(-4.45, 1.18, -7.2, 0.48, 0.12, 1.15, kit.material(0x9ea7ad, 0.35, 0.6), 0, 0, 0, taipei); // Frying tray
+  kit.box(-4.45, 1.26, -6.9, 0.22, 0.08, 0.30, kit.material(0xd6893a, 0.7), 0, 0, 0, taipei); // Crispy chicken piece
+  kit.box(-4.45, 1.26, -7.4, 0.22, 0.08, 0.30, kit.material(0xcf7c30, 0.7), 0, 0, 0, taipei);
+  addVendor(-5.65, -7.2, true, 'cook', 0xc96038);
+  spots.push({
+    id: 'chicken',
+    label: '🐔 買比臉大脆皮雞排（NT$85）',
+    scene: 'taipei',
+    x: -4.0,
+    y: 1.25,
+    z: -7.2,
+    radius: 2.9,
+  });
+
+  // 3. Deep-Fried Stinky Tofu (Z = -12.6)
+  buildStallShell(-4.85, -12.6, true, 0x705130, 0xa86f28, '🧄 阿伯深坑脆皮臭豆腐', '泡菜加滿蒜泥加爆 NT$70', '#ffd56b', '#271e0f');
+  kit.mesh(new THREE.CylinderGeometry(0.32, 0.28, 0.16, 14), kit.material(0x40464d, 0.4, 0.6), -4.45, 1.16, -12.3, taipei); // Oil vat
+  for (const tz of [-12.95, -12.7]) {
+    kit.box(-4.45, 1.18, tz, 0.18, 0.12, 0.18, kit.material(0xe6b55a, 0.75), 0, 0, 0, taipei);
   }
-  const chickenSign = kit.canvasOf(440, 128);
-  paintSignCanvas(chickenSign, '🐔 豪大脆皮雞排攤', '比臉大雞排 · 要切不要辣！', '#ffa069', '#2b1413');
-  const chickenSignMesh = kit.mesh(
-    new THREE.PlaneGeometry(1.7, 0.48),
-    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(chickenSign), side: THREE.DoubleSide })),
-    -4.25,
-    2.25,
+  for (let i = 0; i < 3; i++) {
+    const s = kit.mesh(new THREE.BoxGeometry(0.18, 0.18, 0.18), steamMat, -4.45, 1.38 + i * 0.25, -12.3, taipei);
+    nightMarketSteam.push(s);
+  }
+  addVendor(-5.65, -12.6, true, 'cook', 0x627382);
+  spots.push({
+    id: 'stinky-tofu',
+    label: '🧄 買深坑酥脆臭豆腐（NT$70）',
+    scene: 'taipei',
+    x: -4.0,
+    y: 1.25,
+    z: -12.6,
+    radius: 2.9,
+  });
+
+  // 4. Oyster Omelet (Z = -18.2)
+  buildStallShell(-4.85, -18.2, true, 0x8a3e38, 0xc7543c, '🦪 艋舺古早味蚵仔煎', '東石鮮蚵＋秘製甜辣醬 NT$80', '#ff9b7d', '#281313');
+  kit.mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.08, 18), kit.material(0x282c32, 0.45, 0.55), -4.45, 1.14, -18.2, taipei); // Flat griddle
+  kit.mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.04, 12), kit.material(0xf0c954, 0.6), -4.45, 1.19, -18.1, taipei);
+  for (let i = 0; i < 2; i++) {
+    const s = kit.mesh(new THREE.BoxGeometry(0.20, 0.20, 0.20), steamMat, -4.45, 1.38 + i * 0.28, -18.2, taipei);
+    nightMarketSteam.push(s);
+  }
+  addVendor(-5.65, -18.2, true, 'cook', 0xb84740);
+  spots.push({
+    id: 'oyster-omelet',
+    label: '🦪 買古早味蚵仔煎（NT$80）',
+    scene: 'taipei',
+    x: -4.0,
+    y: 1.25,
+    z: -18.2,
+    radius: 2.9,
+  });
+
+  // 5. Raohe Pepper Bun (Z = -23.8)
+  buildStallShell(-4.85, -23.8, true, 0x5c4234, 0x993e24, '🔥 饒河窯烤胡椒餅', '三星蔥爆汁炭烤出爐 NT$65', '#ff9352', '#2d150c');
+  kit.mesh(new THREE.CylinderGeometry(0.36, 0.42, 0.72, 14), kit.material(0x4b423c, 0.85), -4.45, 1.44, -23.4, taipei); // Clay barrel oven
+  kit.mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.06, 12), kit.unlit(0xff5e28), -4.45, 1.80, -23.4, taipei); // Glowing embers
+  for (const bz of [-24.1, -24.3]) {
+    kit.mesh(new THREE.SphereGeometry(0.11, 10, 8), kit.material(0xd69f54, 0.7), -4.4, 1.18, bz, taipei);
+  }
+  for (let i = 0; i < 2; i++) {
+    const s = kit.mesh(new THREE.BoxGeometry(0.18, 0.18, 0.18), steamMat, -4.45, 1.95 + i * 0.26, -23.4, taipei);
+    nightMarketSteam.push(s);
+  }
+  addVendor(-5.65, -23.8, true, 'wave', 0x454f59);
+  spots.push({
+    id: 'pepper-bun',
+    label: '🔥 買現烤饒河胡椒餅（NT$65）',
+    scene: 'taipei',
+    x: -4.0,
+    y: 1.25,
+    z: -23.8,
+    radius: 2.9,
+  });
+
+  // 6. Balloon Darts Game Stall (Z = -29.4)
+  buildStallShell(-4.85, -29.4, true, 0x56326b, 0xc9428c, '🎈 夜市射氣球神槍手', '一局 NT$50 · 射中紅心送獎金！', '#ff85d0', '#221029');
+  kit.box(-5.35, 1.82, -29.4, 0.12, 1.45, 2.35, kit.material(0x1f192b, 0.8), 0, 0, 0, taipei); // Backboard
+  const balloonColors = [0xff5555, 0xffd54f, 0x5ad2ff, 0x7be882, 0xff7ad9];
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 5; col++) {
+      const bColor = balloonColors[(row + col) % balloonColors.length]!;
+      kit.mesh(new THREE.SphereGeometry(0.11, 8, 8), kit.unlit(bColor), -5.24, 1.35 + row * 0.40, -30.2 + col * 0.40, taipei);
+    }
+  }
+  addVendor(-5.65, -28.2, true, 'wave', 0x9b4d8e, false);
+  spots.push({
+    id: 'balloon-darts',
+    label: '🎈 玩夜市射氣球（NT$50 / 局）',
+    scene: 'taipei',
+    x: -4.0,
+    y: 1.25,
+    z: -29.4,
+    radius: 2.9,
+  });
+
+  // =========================================================================
+  // EAST SIDE STALLS & CONVENIENCE STORE & YOUBIKE DOCKS (X ≈ +4.85, facing -X)
+  // =========================================================================
+
+  // 1. FamilyMart Convenience Store & Crying Prison Chiikawa (Z = -2.8)
+  const fmGreen = kit.unlit(0x00a650);
+  const fmBlue = kit.unlit(0x0089d0);
+  const fmWhite = kit.unlit(0xf4f7f5);
+  const fmInterior = kit.unlit(0xeef6f2);
+  const fmGlassMat = kit.keep(
+    new THREE.MeshBasicMaterial({
+      color: 0xbfe7f5,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+    }),
+  );
+
+  kit.box(6.48, 1.45, -2.8, 0.14, 2.75, 2.6, fmInterior, 0, 0, 0, taipei);
+  kit.box(5.65, 2.75, -2.8, 1.7, 0.12, 2.6, fmInterior, 0, 0, 0, taipei);
+  kit.box(5.65, 1.45, -4.08, 1.7, 2.75, 0.12, kit.material(0xe6ece9, 0.7), 0, 0, 0, taipei);
+  kit.box(5.65, 1.45, -1.52, 1.7, 2.75, 0.12, kit.material(0xe6ece9, 0.7), 0, 0, 0, taipei);
+  kit.box(4.84, 1.32, -1.60, 0.14, 2.48, 0.16, paleIron, 0, 0, 0, taipei);
+  kit.box(4.84, 1.32, -4.00, 0.14, 2.48, 0.16, paleIron, 0, 0, 0, taipei);
+
+  kit.box(4.80, 3.22, -2.8, 0.18, 0.18, 2.62, fmGreen, 0, 0, 0, taipei);
+  kit.box(4.80, 2.98, -2.8, 0.18, 0.30, 2.62, fmWhite, 0, 0, 0, taipei);
+  kit.box(4.80, 2.75, -2.8, 0.18, 0.16, 2.62, fmBlue, 0, 0, 0, taipei);
+
+  const fmSignCanvas = kit.canvasOf(512, 128);
+  paintSignCanvas(
+    fmSignCanvas,
+    '🏪 FamilyMart 全家便利商店',
+    '友善食光 7 折 NT$55 · 吉伊卡哇也在搶',
+    '#00a650',
+    '#0d2336',
+  );
+  const fmSignMesh = kit.mesh(
+    new THREE.PlaneGeometry(2.35, 0.56),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(fmSignCanvas), side: THREE.DoubleSide })),
+    4.69,
+    2.99,
     -2.8,
     taipei,
   );
-  chickenSignMesh.rotation.y = Math.PI / 2;
+  fmSignMesh.rotation.y = -Math.PI / 2;
+
+  kit.mesh(new THREE.PlaneGeometry(2.26, 2.42), fmGlassMat, 4.83, 1.32, -2.8, taipei).rotation.y = -Math.PI / 2;
+  kit.box(4.81, 1.32, -2.35, 0.06, 2.42, 0.06, paleIron, 0, 0, 0, taipei);
+  kit.box(4.81, 1.32, -3.25, 0.06, 2.42, 0.06, paleIron, 0, 0, 0, taipei);
+  kit.box(4.80, 1.04, -2.8, 0.04, 0.05, 2.24, fmGreen, 0, 0, 0, taipei);
+  kit.box(4.80, 0.96, -2.8, 0.04, 0.05, 2.24, fmBlue, 0, 0, 0, taipei);
+
+  kit.box(6.24, 1.25, -3.18, 0.34, 2.15, 1.35, kit.material(0xc7dce8, 0.35), 0, 0, 0, taipei);
+  kit.box(6.06, 1.72, -3.18, 0.05, 0.24, 1.15, kit.unlit(0xf5d649), 0, 0, 0, taipei);
+  kit.box(6.06, 1.50, -3.18, 0.05, 0.18, 1.15, kit.unlit(0x3baee0), 0, 0, 0, taipei);
+  kit.box(5.65, 0.56, -2.05, 0.55, 0.92, 0.88, kit.material(0xdce5e2, 0.5), 0, 0, 0, taipei);
+  kit.mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.24, 14), kit.material(0xd87a38, 0.35, 0.4), 5.62, 1.14, -1.95, taipei);
+
+  const fmStoreLight = new THREE.PointLight(0xfff4e0, 2.8, 7.5, 1.5);
+  fmStoreLight.position.set(3.65, 2.45, -2.8);
+  taipei.add(fmStoreLight);
+
+  const taipeiChiikawa = new THREE.Group();
+  taipeiChiikawa.position.set(4.15, 0.09, -2.8);
+  taipeiChiikawa.rotation.y = -0.85;
+  taipei.add(taipeiChiikawa);
+
+  if (typeof window !== 'undefined') {
+    const loader = new GLTFLoader();
+    loader.load(
+      './chiikawa_prison.glb',
+      gltf => {
+        const model = gltf.scene;
+        model.scale.setScalar(0.78);
+        model.traverse(node => {
+          if ((node as THREE.Mesh).isMesh) {
+            const m = node as THREE.Mesh;
+            if (m.geometry) kit.keep(m.geometry);
+            const mats = Array.isArray(m.material) ? m.material : [m.material];
+            for (const mat of mats) {
+              if (!mat) continue;
+              kit.keep(mat);
+              const std = mat as THREE.MeshStandardMaterial;
+              if (std.map) {
+                std.map.colorSpace = THREE.SRGBColorSpace;
+                kit.keep(std.map);
+              }
+            }
+          }
+        });
+        taipeiChiikawa.add(model);
+      },
+      undefined,
+      err => {
+        console.warn('Failed to load ./chiikawa_prison.glb', err);
+      },
+    );
+  }
+
   spots.push({
-    id: 'chicken',
-    label: '🐔 買比臉大脆皮雞排（要切小辣）',
+    id: 'familymart',
+    label: '🏪 跟吉伊卡哇搶「友善食光」7折（NT$55）',
     scene: 'taipei',
-    x: -4.2,
-    y: 1.25,
+    x: 4.0,
+    y: 0.95,
     z: -2.8,
-    radius: 2.6,
+    radius: 2.9,
   });
 
-  // Attraction 3: Neon Claw Machine Arcade (4.4, 0, -2.2)
-  for (const cz of [-3.0, -1.6]) {
-    kit.box(4.85, 0.52, cz, 0.95, 1.04, 0.95, kit.material(0xd2558d, 0.45), 0, 0, 0, taipei);
-    kit.box(4.85, 1.98, cz, 0.95, 0.34, 0.95, kit.material(0x49c2df, 0.4), 0, 0, 0, taipei);
-    kit.box(5.25, 1.42, cz, 0.14, 0.84, 0.92, shell, 0, 0, 0, taipei);
-    kit.box(4.42, 1.42, cz, 0.08, 0.84, 0.08, paleIron, 0, 0, 0, taipei);
+  // 2. Neon Claw Machine Arcade (Z = -8.6)
+  for (const cz of [-9.6, -8.6, -7.6]) {
+    kit.box(5.15, 0.52, cz, 0.95, 1.04, 0.88, kit.material(0xd2558d, 0.45), 0, 0, 0, taipei);
+    kit.box(5.15, 1.98, cz, 0.95, 0.34, 0.88, kit.material(0x49c2df, 0.4), 0, 0, 0, taipei);
+    kit.box(5.55, 1.42, cz, 0.14, 0.84, 0.86, shell, 0, 0, 0, taipei);
+    kit.box(4.72, 1.42, cz, 0.08, 0.84, 0.08, paleIron, 0, 0, 0, taipei);
   }
-  kit.mesh(new THREE.SphereGeometry(0.16, 10, 8), brass, 4.82, 1.18, -3.0, taipei);
-  kit.box(4.82, 1.18, -1.6, 0.22, 0.28, 0.22, kit.material(0x2f874f, 0.6), 0, 0, 0, taipei);
+  kit.mesh(new THREE.SphereGeometry(0.16, 10, 8), brass, 5.12, 1.18, -9.6, taipei);
+  kit.box(5.12, 1.18, -7.6, 0.22, 0.28, 0.22, kit.material(0x2f874f, 0.6), 0, 0, 0, taipei);
   const clawHead = new THREE.Group();
-  clawHead.position.set(4.82, 1.72, -2.3);
+  clawHead.position.set(5.12, 1.72, -8.6);
   taipei.add(clawHead);
   kit.rod(0, 0.15, 0, 0, -0.22, 0, 0.015, paleIron, clawHead);
   kit.box(0, -0.24, 0, 0.16, 0.06, 0.16, brass, 0, 0, 0, clawHead);
-  const clawSign = kit.canvasOf(440, 128);
-  paintSignCanvas(clawSign, '🕹️ 10元保夾娃娃屋', '夾到金牛或綠乖乖就能財富自由', '#ff85d0', '#1d1024');
+  const clawSign = kit.canvasOf(480, 128);
+  paintSignCanvas(clawSign, '🕹️ 10元保夾娃娃屋', '投 NT$10 夾金牛或綠乖乖', '#ff85d0', '#1d1024');
   const clawSignMesh = kit.mesh(
-    new THREE.PlaneGeometry(1.75, 0.48),
+    new THREE.PlaneGeometry(2.15, 0.52),
     kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(clawSign), side: THREE.DoubleSide })),
-    4.25,
+    4.55,
     2.55,
-    -2.3,
+    -8.6,
     taipei,
   );
   clawSignMesh.rotation.y = -Math.PI / 2;
   spots.push({
     id: 'claw',
-    label: '🕹️ 投十塊玩霓虹保夾娃娃機',
-    scene: 'taipei',
-    x: 4.2,
-    y: 1.25,
-    z: -2.2,
-    radius: 2.6,
-  });
-
-  // Attraction 4: Parked Taiwan Scooters & YouBike (4.3, 0, 1.8)
-  for (const sz of [1.2, 2.3]) {
-    kit.box(4.4, 0.48, sz, 1.25, 0.42, 0.46, kit.material(sz < 1.8 ? 0x2d69a8 : 0xd85349, 0.45), 0.1, 0, 0, taipei);
-    kit.box(3.95, 0.85, sz, 0.16, 0.5, 0.36, shell, 0.1, 0, 0, taipei);
-    kit.box(3.88, 1.0, sz, 0.1, 0.14, 0.14, warmWhite, 0.1, 0, 0, taipei);
-  }
-  const scooterSign = kit.canvasOf(440, 112);
-  paintSignCanvas(scooterSign, '🛵 YouBike ＆ 機車停靠區', '台北通勤神車・按喇叭催落！', '#f5cf66', '#211d11');
-  const scSignMesh = kit.mesh(
-    new THREE.PlaneGeometry(1.55, 0.4),
-    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(scooterSign), side: THREE.DoubleSide })),
-    4.25,
-    2.1,
-    1.75,
-    taipei,
-  );
-  scSignMesh.rotation.y = -Math.PI / 2;
-  spots.push({
-    id: 'scooter',
-    label: '🛵 騎 YouBike ＆ 按台灣機車喇叭',
+    label: '🕹️ 投十塊玩霓虹保夾娃娃機（NT$10）',
     scene: 'taipei',
     x: 4.1,
-    y: 1.0,
-    z: 1.75,
-    radius: 2.6,
+    y: 1.25,
+    z: -8.6,
+    radius: 2.9,
   });
 
-  // Taipei Holiday Street NPCs
+  // 3. Crispy Egg Waffle / Bubble Waffle Stand (Z = -14.2)
+  buildStallShell(4.85, -14.2, false, 0xd49635, 0xebc14b, '🧇 脆皮爆漿雞蛋糕', '現烤起司奶油卡士達 NT$60', '#ffe169', '#2b220d');
+  kit.box(4.45, 1.14, -14.2, 0.42, 0.10, 0.86, kit.material(0x2b3035, 0.4, 0.6), 0, 0, 0, taipei);
+  for (const wz of [-14.45, -14.2, -13.95]) {
+    kit.mesh(new THREE.SphereGeometry(0.08, 8, 6), kit.material(0xf0b84b, 0.7), 4.45, 1.22, wz, taipei);
+  }
+  addVendor(5.65, -14.2, false, 'wave', 0xe8a848);
+  spots.push({
+    id: 'bubble-waffle',
+    label: '🧇 買現烤爆漿雞蛋糕（NT$60）',
+    scene: 'taipei',
+    x: 4.0,
+    y: 1.25,
+    z: -14.2,
+    radius: 2.9,
+  });
+
+  // 4. Ring Toss Stall (Z = -20.0)
+  buildStallShell(4.85, -20.0, false, 0x2f7559, 0x3da873, '🎯 古早味夜市套圈圈', '一桶 NT$50 · 套中金牛賺現金！', '#9eff8a', '#112615');
+  for (let tier = 0; tier < 3; tier++) {
+    kit.box(5.15 + tier * 0.25, 1.15 + tier * 0.22, -20.0, 0.24, 0.20, 1.9, kit.material(0x4b5c6b, 0.75), 0, 0, 0, taipei);
+    for (let j = -2; j <= 2; j++) {
+      const prizeMat = j === 0 && tier === 2 ? brass : kit.material(j % 2 === 0 ? 0xff7069 : 0x5ad2ff, 0.5);
+      kit.mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.20, 8), prizeMat, 5.15 + tier * 0.25, 1.35 + tier * 0.22, -20.0 + j * 0.36, taipei);
+    }
+  }
+  addVendor(5.65, -18.8, false, 'wave', 0x3b8c64, false);
+  spots.push({
+    id: 'ring-toss',
+    label: '🎯 玩古早味套圈圈（NT$50 / 桶）',
+    scene: 'taipei',
+    x: 4.0,
+    y: 1.25,
+    z: -20.0,
+    radius: 2.9,
+  });
+
+  // 5. Outdoor Plastic Tables & Red Stools Seating Area (Z = -25.8)
+  for (const tz of [-24.8, -26.8]) {
+    kit.mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.06, 14), kit.material(0xe8ecee, 0.6), 4.75, 0.74, tz, taipei);
+    kit.rod(4.75, 0.08, tz, 4.75, 0.72, tz, 0.035, paleIron, taipei);
+    for (const szOff of [-0.58, 0.58]) {
+      kit.box(4.75, 0.28, tz + szOff, 0.30, 0.38, 0.30, kit.material(0xc9362e, 0.65), 0, 0, 0, taipei);
+    }
+  }
+
+  // =========================================================================
+  // SOUTH & NORTH PLAZA: SCOOTERS, YOUBIKE 2.0 STATIONS & PARKED BIKE
+  // =========================================================================
+
+  // West South Plaza: Parked Taiwan Scooters (-4.8, 0, 5.6)
+  for (const sz of [5.0, 6.2]) {
+    kit.box(-4.8, 0.48, sz, 1.25, 0.42, 0.46, kit.material(sz < 5.6 ? 0x2d69a8 : 0xd85349, 0.45), 0.1, 0, 0, taipei);
+    kit.box(-4.35, 0.85, sz, 0.16, 0.5, 0.36, shell, 0.1, 0, 0, taipei);
+    kit.box(-4.28, 1.0, sz, 0.1, 0.14, 0.14, warmWhite, 0.1, 0, 0, taipei);
+  }
+  const scooterSign = kit.canvasOf(440, 112);
+  paintSignCanvas(scooterSign, '🛵 台灣機車停靠區', '雙載買宵夜・按喇叭催落！', '#f5cf66', '#211d11');
+  const scSignMesh = kit.mesh(
+    new THREE.PlaneGeometry(1.65, 0.42),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(scooterSign), side: THREE.DoubleSide })),
+    -4.15,
+    2.1,
+    5.6,
+    taipei,
+  );
+  scSignMesh.rotation.y = Math.PI / 2;
+  spots.push({
+    id: 'scooter',
+    label: '🛵 按台灣機車喇叭（免費催落！）',
+    scene: 'taipei',
+    x: -4.0,
+    y: 1.0,
+    z: 5.6,
+    radius: 2.9,
+  });
+
+  // YouBike 2.0 Station Builder + 3D Bikes
+  const dockedBikes: THREE.Group[] = [];
+  const buildYouBikeStation = (baseX: number, zs: number[], signZ: number, title: string) => {
+    kit.box(baseX + 0.15, 0.08, (zs[0]! + zs[zs.length - 1]!) / 2, 1.6, 0.05, zs.length * 1.15 + 0.6, kit.material(0x283238, 0.85), 0, 0, 0, taipei);
+    for (const bz of zs) {
+      // White solar YouBike 2.0 dock pillar
+      kit.box(baseX + 0.52, 0.62, bz, 0.16, 1.12, 0.16, kit.material(0xf0f2ee, 0.5), 0, 0, 0, taipei);
+      kit.box(baseX + 0.52, 1.20, bz, 0.24, 0.05, 0.22, kit.material(0x1f354d, 0.4), 0, 0, 0, taipei);
+      kit.box(baseX + 0.43, 0.92, bz, 0.04, 0.14, 0.10, kit.unlit(0xf6c91c), 0, 0, 0, taipei);
+      const bike = buildYouBikeMesh(kit, taipei);
+      bike.position.set(baseX - 0.12, 0.09, bz);
+      bike.rotation.y = Math.PI / 2; // Facing west (-X) toward the street
+      dockedBikes.push(bike);
+    }
+    const ybSign = kit.canvasOf(480, 120);
+    paintSignCanvas(ybSign, title, '按 E 租借 / 歸還 YouBike 2.0（NT$10）', '#f6c91c', '#181a14');
+    const ybSignMesh = kit.mesh(
+      new THREE.PlaneGeometry(1.95, 0.48),
+      kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(ybSign), side: THREE.DoubleSide })),
+      baseX - 0.35,
+      2.15,
+      signZ,
+      taipei,
+    );
+    ybSignMesh.rotation.y = -Math.PI / 2;
+    spots.push({
+      id: 'ubike-dock',
+      label: '🚲 租借 / 歸還 YouBike 2.0（NT$10）',
+      scene: 'taipei',
+      x: baseX - 0.5,
+      y: 1.05,
+      z: signZ,
+      radius: 3.1,
+    });
+  };
+  buildYouBikeStation(4.85, [4.6, 5.75, 6.9], 5.75, '🚲 YouBike 2.0 信義夜市南站');
+  buildYouBikeStation(4.85, [-30.6, -31.8], -31.2, '🚲 YouBike 2.0 夜市北口站');
+
+  // Dynamic parked player YouBike (hidden until player dismounts on the street)
+  const parkedPlayerBike = buildYouBikeMesh(kit, taipei);
+  parkedPlayerBike.position.set(1.6, 0.03, 5.5);
+  parkedPlayerBike.visible = false;
+  spots.push({
+    id: 'ubike-parked',
+    label: '🚲 騎上你停在路邊的 YouBike 2.0',
+    scene: 'taipei',
+    x: 1.6,
+    y: 0.9,
+    z: 5.5,
+    radius: 2.8,
+    anchor: parkedPlayerBike,
+    yOffset: 0.9,
+  });
+
+  // =========================================================================
+  // TAIPEI HOLIDAY STREET CORE NPCs (Auntie & Ah-Zhe) + 16 ANIMATED TOURISTS
+  // =========================================================================
   const taipeiAuntie = createNpcRig(kit, taipei, 'auntie', {
     shirt: 0xb97a82,
     pants: 0x2c343d,
@@ -2251,16 +2927,16 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     hair: 0x453e3d,
     apron: true,
   });
-  taipeiAuntie.root.position.set(-2.7, 0, -2.4);
-  taipeiAuntie.root.rotation.y = 0.5;
+  taipeiAuntie.root.position.set(3.25, 0.05, -25.8);
+  taipeiAuntie.root.rotation.y = -0.9;
   spots.push({
     id: 'npc-auntie',
-    label: '跟放假逛夜市的掃地阿姨打招呼',
+    label: '跟放假收租逛夜市的掃地阿姨打招呼',
     scene: 'taipei',
-    x: -2.7,
+    x: 3.25,
     y: 1.45,
-    z: -2.4,
-    radius: 2.6,
+    z: -25.8,
+    radius: 2.8,
     anchor: taipeiAuntie.root,
     yOffset: 1.45,
   });
@@ -2271,32 +2947,122 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     skin: 0xebc6a8,
     hair: 0x222024,
   });
-  taipeiAhzhe.root.position.set(2.8, 0, -2.2);
-  taipeiAhzhe.root.rotation.y = -0.6;
+  taipeiAhzhe.root.position.set(3.1, 0.05, -8.6);
+  taipeiAhzhe.root.rotation.y = -1.2;
   spots.push({
     id: 'npc-ahzhe',
     label: '看阿哲被保夾娃娃機收割',
     scene: 'taipei',
-    x: 2.8,
+    x: 3.1,
     y: 1.45,
-    z: -2.2,
-    radius: 2.6,
+    z: -8.6,
+    radius: 2.8,
     anchor: taipeiAhzhe.root,
     yOffset: 1.45,
   });
 
-  // Office Tower Lobby Return Elevator (0, 0, 5.75)
-  kit.box(0, 1.5, 5.85, 2.4, 3.0, 0.3, iron, 0, 0, 0, taipei);
-  kit.box(-0.48, 1.35, 5.68, 0.82, 2.5, 0.08, kit.material(0x88959d, 0.35, 0.6), 0, 0, 0, taipei);
-  kit.box(0.48, 1.35, 5.68, 0.82, 2.5, 0.08, kit.material(0x88959d, 0.35, 0.6), 0, 0, 0, taipei);
+  // 16 Night Market Tourists (10 walking pedestrians along side lanes + 6 browsing at stalls)
+  const nightMarketTourists: NightMarketTouristRig[] = [];
+  const touristSpecs: Array<{
+    name: string;
+    mode: 'walk' | 'browse';
+    x: number;
+    z: number;
+    zMin: number;
+    zMax: number;
+    speed: number;
+    dir: 1 | -1;
+    ry?: number;
+    shirt: number;
+    pants: number;
+    skin: number;
+    hair: number;
+    cap?: number;
+    backpack?: number;
+    longHair?: boolean;
+    handProp?: 'boba' | 'phone' | 'skewer' | 'none';
+    line: string;
+    reactLine: string;
+    chatSpot?: boolean;
+  }> = [
+    { name: '大學生小美', mode: 'walk', x: -2.45, z: 0.5, zMin: -31, zMax: 3, speed: 1.15, dir: -1, shirt: 0xe6839b, pants: 0x2a3b52, skin: 0xf0c9ab, hair: 0x2a1d19, longHair: true, handProp: 'boba', line: '珍奶好喝到飛起，待會還要去吃臭豆腐！', reactLine: '哇有 YouBike！小心騎喔～', chatSpot: true },
+    { name: '夜市吃貨阿傑', mode: 'walk', x: -2.1, z: -9.5, zMin: -32, zMax: 2, speed: 1.05, dir: 1, shirt: 0x4573a8, pants: 0x24292e, skin: 0xe3b897, hair: 0x1c1c20, cap: 0xd9483b, handProp: 'skewer', line: '比臉大雞排配胡椒餅真的無敵！', reactLine: '借過借過，我雞排差點飛出去！' },
+    { name: '觀光客 Yuki', mode: 'walk', x: 2.35, z: -4.2, zMin: -31, zMax: 3, speed: 0.95, dir: -1, shirt: 0xf0ebe1, pants: 0x3b4859, skin: 0xf4d2b8, hair: 0x2e211b, longHair: true, backpack: 0xbd534b, handProp: 'phone', line: '這裡的紅燈籠和台北 101 夜景好美喔！', reactLine: 'YouBike 鈴聲好可愛～叮鈴鈴！', chatSpot: true },
+    { name: '工程師阿誠', mode: 'walk', x: 2.05, z: -15.5, zMin: -32, zMax: 2, speed: 1.25, dir: 1, shirt: 0x3e6e58, pants: 0x1f252b, skin: 0xe5bb99, hair: 0x1f1e22, backpack: 0x2d343b, handProp: 'none', line: '週六不用寫扣也不用看美股，爽逛夜市！', reactLine: '騎士借過～信義路風很大嗎？' },
+    { name: '情侶檔小安', mode: 'walk', x: -2.55, z: -17.0, zMin: -32, zMax: 1, speed: 0.9, dir: 1, shirt: 0xd9a74a, pants: 0x2c343d, skin: 0xebc5a7, hair: 0x3a2b22, handProp: 'boba', line: '等一下去玩套圈圈跟射氣球好不好？', reactLine: '小心腳踏車過來囉！' },
+    { name: '情侶檔雯雯', mode: 'walk', x: -2.15, z: -17.6, zMin: -32, zMax: 1, speed: 0.9, dir: 1, shirt: 0xa46bb8, pants: 0x252b34, skin: 0xf2ccb0, hair: 0x261d19, longHair: true, handProp: 'phone', line: '好啊！我想套那隻金色牛牛公仔！', reactLine: '哇～騎 YouBike 逛夜市好帥！' },
+    { name: '攝影愛好者 Leo', mode: 'walk', x: 2.45, z: -22.5, zMin: -32, zMax: 2, speed: 1.0, dir: -1, shirt: 0x5c6670, pants: 0x2b2d30, skin: 0xdeb18d, hair: 0x1a1a1d, cap: 0x2b3642, backpack: 0x454f57, handProp: 'phone', line: '在這個角度拍燈籠跟 101 構圖超完美。', reactLine: '等等我拍一下你騎 YouBike 的帥照！' },
+    { name: '高中生阿翔', mode: 'walk', x: -2.3, z: -26.5, zMin: -33, zMax: 0, speed: 1.32, dir: 1, shirt: 0x2e809e, pants: 0x1c2128, skin: 0xe6be9e, hair: 0x201e22, cap: 0xf6c91c, handProp: 'skewer', line: '剛在射氣球差一顆就全破，不甘心啦！', reactLine: '哇讓路讓路！帥哥騎 YouBike 衝好快！', chatSpot: true },
+    { name: '美食博主莉莉', mode: 'walk', x: 2.15, z: -28.0, zMin: -33, zMax: 1, speed: 0.98, dir: 1, shirt: 0xe06955, pants: 0x29323d, skin: 0xf1cbb0, hair: 0x42291e, longHair: true, handProp: 'phone', line: '哈囉大家好，今天開箱華西街信義夜市十大美食！', reactLine: '鏡頭帶到一位騎 YouBike 的神秘操盤手！' },
+    { name: '散步大叔老陳', mode: 'walk', x: -2.4, z: -5.2, zMin: -31, zMax: 3, speed: 0.82, dir: -1, shirt: 0x70685c, pants: 0x2c3035, skin: 0xddb08c, hair: 0x4f4e4c, handProp: 'none', line: '這條夜市越來越熱鬧了，香味整條街都是。', reactLine: '少年仔車騎慢一點喔哈哈～' },
+    // 6 Stationary Stall Browsers
+    { name: '排隊買珍奶妹', mode: 'browse', x: -3.28, z: -1.8, zMin: -1.8, zMax: -1.8, speed: 0, dir: 1, ry: -Math.PI / 2, shirt: 0x78c2ad, pants: 0x2f3b4a, skin: 0xf0c9ac, hair: 0x2c1f1a, longHair: true, handProp: 'phone', line: '老闆麻煩微糖微冰珍珠加滿謝謝！', reactLine: '哇背後有車鈴聲！' },
+    { name: '雞排忠實粉', mode: 'browse', x: -3.28, z: -7.5, zMin: -7.5, zMax: -7.5, speed: 0, dir: 1, ry: -Math.PI / 2, shirt: 0xd97343, pants: 0x242a30, skin: 0xe2b695, hair: 0x1d1c20, cap: 0x3b4d63, handProp: 'boba', line: '剛起鍋的雞排千萬不要切，鎖住肉汁才內行！', reactLine: '騎車也聞得到雞排香吧！' },
+    { name: '臭豆腐老饕', mode: 'browse', x: -3.28, z: -12.9, zMin: -12.9, zMax: -12.9, speed: 0, dir: 1, ry: -Math.PI / 2, shirt: 0x5c7a8c, pants: 0x282d33, skin: 0xdfb390, hair: 0x2a292b, handProp: 'skewer', line: '越臭越香啦！老闆台式泡菜再幫我多夾一點！', reactLine: '嘿～小心別撞到臭豆腐攤！', chatSpot: true },
+    { name: '蚵仔煎食客', mode: 'browse', x: -3.28, z: -18.5, zMin: -18.5, zMax: -18.5, speed: 0, dir: 1, ry: -Math.PI / 2, shirt: 0x8f5b4a, pants: 0x2a3138, skin: 0xe8bfa0, hair: 0x232024, handProp: 'none', line: '看老闆煎蚵仔煎滋滋作響超療癒的！', reactLine: '叮鈴鈴～好熱鬧喔！' },
+    { name: '套圈圈挑戰者', mode: 'browse', x: 3.28, z: -20.2, zMin: -20.2, zMax: -20.2, speed: 0, dir: 1, ry: Math.PI / 2, shirt: 0x45946b, pants: 0x242c33, skin: 0xeac2a2, hair: 0x211e22, cap: 0xe05545, handProp: 'none', line: '瞄準最上面那尊金牛…看我低拋旋轉！', reactLine: '不要嚇我害我手滑啦哈哈！' },
+    { name: '雞蛋糕迷妹', mode: 'browse', x: 3.28, z: -14.0, zMin: -14.0, zMax: -14.0, speed: 0, dir: 1, ry: Math.PI / 2, shirt: 0xf2c94c, pants: 0x303742, skin: 0xf2cdb2, hair: 0x3b261d, longHair: true, handProp: 'boba', line: '熱騰騰的脆皮爆漿雞蛋糕外酥內軟超讚！', reactLine: 'YouBike 停這邊買一份雞蛋糕剛剛好！' },
+  ];
+
+  touristSpecs.forEach((spec, idx) => {
+    const built = createTouristRig(kit, taipei, {
+      shirt: spec.shirt,
+      pants: spec.pants,
+      skin: spec.skin,
+      hair: spec.hair,
+      cap: spec.cap,
+      backpack: spec.backpack,
+      longHair: spec.longHair,
+      handProp: spec.handProp,
+    });
+    built.rig.root.position.set(spec.x, 0.02, spec.z);
+    built.rig.root.rotation.y = spec.ry ?? (spec.dir > 0 ? 0 : Math.PI);
+    const tourist: NightMarketTouristRig = {
+      rig: built.rig,
+      leftLeg: built.leftLeg,
+      rightLeg: built.rightLeg,
+      mode: spec.mode,
+      laneX: spec.x,
+      zMin: spec.zMin,
+      zMax: spec.zMax,
+      speed: spec.speed,
+      dir: spec.dir,
+      phase: idx * 0.85,
+      name: spec.name,
+      line: spec.line,
+      reactUntil: 0,
+      reactLine: spec.reactLine,
+      lastBubbleText: '',
+    };
+    paintTouristBubble(tourist, spec.line);
+    nightMarketTourists.push(tourist);
+    if (spec.chatSpot) {
+      spots.push({
+        id: 'tourist-chat',
+        label: `💬 跟${spec.name}聊逛夜市心得`,
+        scene: 'taipei',
+        x: spec.x,
+        y: 1.4,
+        z: spec.z,
+        radius: 2.5,
+        anchor: built.rig.root,
+        yOffset: 1.4,
+      });
+    }
+  });
+
+  // Office Tower Lobby Return Elevator (0, 0, 9.4)
+  kit.box(0, 1.5, 9.5, 2.6, 3.0, 0.3, iron, 0, 0, 0, taipei);
+  kit.box(-0.5, 1.35, 9.33, 0.86, 2.5, 0.08, kit.material(0x88959d, 0.35, 0.6), 0, 0, 0, taipei);
+  kit.box(0.5, 1.35, 9.33, 0.86, 2.5, 0.08, kit.material(0x88959d, 0.35, 0.6), 0, 0, 0, taipei);
   const taipeiBackSign = kit.canvasOf(460, 112);
   paintSignCanvas(taipeiBackSign, '🏢 華西街操盤手 台北總部', '按 E 搭電梯回 42F 交易大廳', '#ffa069');
   kit.mesh(
-    new THREE.PlaneGeometry(1.85, 0.42),
+    new THREE.PlaneGeometry(1.95, 0.44),
     kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(taipeiBackSign), side: THREE.DoubleSide })),
     0,
     2.55,
-    5.62,
+    9.26,
     taipei,
   ).rotation.y = Math.PI;
   spots.push({
@@ -2305,8 +3071,8 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     scene: 'taipei',
     x: 0,
     y: 1.4,
-    z: 5.55,
-    radius: 2.6,
+    z: 9.0,
+    radius: 2.8,
   });
 
   // =========================================================================
@@ -2971,6 +3737,163 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     elevatorSignMap.needsUpdate = true;
   }
 
+  // =========================================================================
+  // 7. MANSION SCENE (Xinyi Rotating Sky Penthouse & Supercar Turntable)
+  // =========================================================================
+  const mansion = groups.mansion;
+  const mansionMarble = kit.material(0x1f2633, 0.25, 0.15);
+  const mansionGold = kit.material(0xe5b95c, 0.28, 0.82);
+  const mansionGlass = kit.keep(new THREE.MeshBasicMaterial({ color: 0x1a2c44, transparent: true, opacity: 0.28 }));
+  const carRed = kit.material(0xd92626, 0.22, 0.65);
+  const carCarbon = kit.material(0x14181f, 0.45, 0.35);
+
+  // Dark marble floor + golden inlay border + spiral ceiling beams
+  kit.box(0, -0.1, 0, 13.8, 0.2, 13.8, mansionMarble, 0, 0, 0, mansion);
+  kit.box(0, 0.01, 0, 12.2, 0.015, 12.2, kit.material(0x151b26, 0.32, 0.2), 0, 0, 0, mansion);
+  kit.box(0, 3.85, 0, 13.6, 0.18, 13.6, kit.material(0x141923, 0.8), 0, 0, 0, mansion);
+  for (let i = -2; i <= 2; i++) {
+    kit.box(i * 2.4, 3.72, 0, 0.18, 0.12, 12.8, mansionGold, 0, i * 0.08, 0, mansion);
+  }
+  // West, East, and South structural walls + North panoramic glass curtain wall
+  kit.box(-6.6, 1.9, 0, 0.22, 3.8, 13.4, kit.material(0x1d2330, 0.65), 0, 0, 0, mansion);
+  kit.box(6.6, 1.9, 0, 0.22, 3.8, 13.4, kit.material(0x1d2330, 0.65), 0, 0, 0, mansion);
+  kit.box(0, 1.9, 6.2, 13.4, 3.8, 0.22, kit.material(0x1d2330, 0.65), 0, 0, 0, mansion);
+  kit.mesh(new THREE.PlaneGeometry(13.2, 3.3), mansionGlass, 0, 1.9, -6.2, mansion);
+  for (const mx of [-6.4, -3.2, 0, 3.2, 6.4]) {
+    kit.box(mx, 1.9, -6.18, 0.14, 3.7, 0.16, mansionGold, 0, 0, 0, mansion);
+  }
+
+  // Taipei 101 Night Skyline outside north glass windows
+  const skylineTowers: Array<[number, number, number, number, number]> = [
+    [-11, -18, 3.0, 11, 0x1e2c42],
+    [-6.5, -21, 2.8, 14, 0x22334d],
+    [0, -24, 3.2, 22, 0x263b59],
+    [6.5, -20, 2.9, 13, 0x202f46],
+    [11, -17, 3.1, 10, 0x1a2639],
+  ];
+  for (const [tx, tz, tw, th, col] of skylineTowers) {
+    kit.box(tx, th * 0.5 - 4.5, tz, tw, th, tw, kit.material(col, 0.75), 0, 0, 0, mansion);
+    kit.box(tx, th - 4.55, tz, tw + 0.12, 0.18, tw + 0.12, kit.unlit(0xf2cf7e), 0, 0, 0, mansion);
+  }
+  kit.rod(0, 17.5, -24, 0, 21.5, -24, 0.12, kit.unlit(0xffe18d), mansion);
+
+  // Mansion Header Sign
+  const mansionBanner = kit.canvasOf(768, 128);
+  paintSignCanvas(mansionBanner, '🏯 陶朱隱園概念 · 信義區旋轉天空豪宅', '42F 以上螺旋陽台 × 超跑電梯直送客廳', '#f2cf7e', '#101520');
+  kit.mesh(
+    new THREE.PlaneGeometry(4.6, 0.76),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(mansionBanner) })),
+    0,
+    3.12,
+    -6.02,
+    mansion,
+  );
+
+  // Centerpiece: Revolving Supercar Turntable + Stylized Italian Red Supercar
+  const supercarTurntable = new THREE.Group();
+  supercarTurntable.position.set(0, 0.08, -1.5);
+  mansion.add(supercarTurntable);
+  kit.mesh(new THREE.CylinderGeometry(2.28, 2.38, 0.14, 32), kit.material(0x161a24, 0.35, 0.5), 0, 0, 0, supercarTurntable);
+  kit.mesh(new THREE.TorusGeometry(2.26, 0.045, 10, 48), mansionGold, 0, 0.08, 0, supercarTurntable).rotation.x = Math.PI / 2;
+
+  // Supercar chassis, cabin canopy, splitter, rear wing, 4 wheels & LED lights
+  kit.box(0, 0.36, 0, 1.56, 0.34, 3.32, carRed, 0, 0, 0, supercarTurntable);
+  kit.box(0, 0.64, -0.15, 1.24, 0.34, 1.58, kit.material(0x1e2c3d, 0.15, 0.8), 0, 0, 0, supercarTurntable);
+  kit.box(0, 0.2, 1.72, 1.62, 0.08, 0.24, carCarbon, 0, 0, 0, supercarTurntable);
+  kit.box(0, 0.2, -1.68, 1.6, 0.12, 0.26, carCarbon, 0, 0, 0, supercarTurntable);
+  kit.box(-0.56, 0.62, -1.52, 0.08, 0.26, 0.12, carCarbon, 0, 0, 0, supercarTurntable);
+  kit.box(0.56, 0.62, -1.52, 0.08, 0.26, 0.12, carCarbon, 0, 0, 0, supercarTurntable);
+  kit.box(0, 0.76, -1.56, 1.52, 0.06, 0.28, carCarbon, 0, 0, 0, supercarTurntable);
+  for (const [wx, wz] of [[-0.78, 1.02], [0.78, 1.02], [-0.8, -1.04], [0.8, -1.04]]) {
+    const wheel = kit.mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.22, 18), carCarbon, wx!, 0.32, wz!, supercarTurntable);
+    wheel.rotation.z = Math.PI / 2;
+    const rim = kit.mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.24, 14), mansionGold, wx!, 0.32, wz!, supercarTurntable);
+    rim.rotation.z = Math.PI / 2;
+  }
+  kit.box(-0.52, 0.42, 1.67, 0.32, 0.09, 0.04, kit.unlit(0xfff4c2), 0, 0, 0, supercarTurntable);
+  kit.box(0.52, 0.42, 1.67, 0.32, 0.09, 0.04, kit.unlit(0xfff4c2), 0, 0, 0, supercarTurntable);
+  kit.box(0, 0.44, -1.67, 1.36, 0.08, 0.04, kit.unlit(0xff3844), 0, 0, 0, supercarTurntable);
+
+  spots.push({
+    id: 'mansion-car',
+    label: '🏎️ 鑑賞客廳旋轉展台上的義大利紅色超跑',
+    scene: 'mansion',
+    x: 0,
+    y: 0.9,
+    z: -1.5,
+    radius: 3.4,
+  });
+
+  // Dom Perignon Champagne Bar on West side
+  kit.box(-4.4, 0.52, -0.5, 1.35, 1.04, 2.35, kit.material(0x1b212e, 0.45), 0, 0, 0, mansion);
+  kit.box(-4.4, 1.06, -0.5, 1.44, 0.07, 2.44, mansionGold, 0, 0, 0, mansion);
+  kit.mesh(new THREE.CylinderGeometry(0.18, 0.14, 0.28, 16), mansionGold, -4.15, 1.24, -0.5, mansion);
+  kit.mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.32, 12), kit.material(0x284d32, 0.2, 0.5), -4.15, 1.42, -0.5, mansion);
+  const wineSign = kit.canvasOf(384, 96);
+  paintSignCanvas(wineSign, '🥂 Dom Pérignon 天空吧台', '豪宅香檳塔・慶祝大賺不設限', '#f2cf7e', '#111622');
+  kit.mesh(
+    new THREE.PlaneGeometry(1.18, 0.3),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(wineSign), side: THREE.DoubleSide })),
+    -3.7,
+    1.58,
+    -0.5,
+    mansion,
+  ).rotation.y = Math.PI / 2;
+  spots.push({
+    id: 'mansion-wine',
+    label: '🥂 開一瓶 Dom Pérignon 豪宅香檳慶功',
+    scene: 'mansion',
+    x: -3.7,
+    y: 1.15,
+    z: -0.5,
+    radius: 2.9,
+  });
+
+  // Private Butler Sebastian on East side
+  const butler = createNpcRig(kit, mansion, 'butler', {
+    shirt: 0x161a22,
+    pants: 0x111419,
+    skin: 0xedd0b8,
+    hair: 0x8f969e,
+    tie: 0xf2cf7e,
+  });
+  butler.root.position.set(3.4, 0, -0.8);
+  butler.root.rotation.y = -Math.PI / 2;
+  spots.push({
+    id: 'npc-butler',
+    label: '🎩 跟私人管家 Sebastian 對話',
+    scene: 'mansion',
+    anchor: butler.root,
+    yOffset: 1.2,
+    x: 3.4,
+    y: 1.2,
+    z: -0.8,
+    radius: 3.0,
+  });
+
+  // South Car-Elevator Door back to 42F Floor
+  kit.box(0, 1.32, 5.95, 1.95, 2.64, 0.22, mansionGold, 0, 0, 0, mansion);
+  kit.box(0, 1.28, 5.88, 1.62, 2.48, 0.14, iron, 0, 0, 0, mansion);
+  const mansionExitSign = kit.canvasOf(512, 112);
+  paintSignCanvas(mansionExitSign, '🛗 超跑專用電梯', '按 E 搭乘返回華西街 42F 交易室', '#73d6aa', '#101820');
+  kit.mesh(
+    new THREE.PlaneGeometry(1.75, 0.38),
+    kit.keep(new THREE.MeshBasicMaterial({ map: kit.texture(mansionExitSign), side: THREE.DoubleSide })),
+    0,
+    2.92,
+    5.82,
+    mansion,
+  ).rotation.y = Math.PI;
+  spots.push({
+    id: 'floor-door',
+    label: '🛗 搭超跑專用電梯返回 42F 交易室',
+    scene: 'mansion',
+    x: 0,
+    y: 1.35,
+    z: 5.55,
+    radius: 2.9,
+  });
+
   const memeImages: Record<string, HTMLImageElement> = {};
   let memeDirty = false;
   let lastNewsSlot = -1;
@@ -3079,6 +4002,9 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
       qingliu,
       buffett,
       doctor: erDoctor,
+      zhezhe,
+      boss: bossRig,
+      butler,
     },
     floorKevin,
     yachtKevin,
@@ -3092,6 +4018,10 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     qingliu,
     buffett,
     erDoctor,
+    zhezhe,
+    boss: bossRig,
+    butler,
+    supercarTurntable,
     baniniDisplays,
     qingliuDisplay,
     buffettDisplays,
@@ -3123,6 +4053,12 @@ export function buildComedyWorlds(scene: THREE.Scene, kit: RoomBuildKit): Dynami
     rooftopFan,
     champagneGroup,
     clawHead,
+    taipeiChiikawa,
+    nightMarketTourists,
+    nightMarketVendors,
+    nightMarketSteam,
+    parkedPlayerBike,
+    dockedBikes,
     updateMarquee,
     updateSkyRing,
     updatePitTraders,

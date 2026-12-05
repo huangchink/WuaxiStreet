@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#111315">
   <meta name="description" content="走進台北信義區 42F 美股交易室，在第一人稱操盤遊戲中追蹤盤前、盤中、盤後與 24H 夜盤真實報價；休市放假還能下樓逛台北街頭！">
   <title>華西街操盤手</title>
@@ -17,7 +17,9 @@
       <div class="header-end">
         <button class="help" id="btn-menu"><span>🏠 模式選單</span></button>
         <button class="help" id="btn-map"><span>🗺️ 地圖 (M)</span></button>
+        <button class="help" id="btn-leaderboard" title="查看全球華西街英雄榜與大韭菜榜"><span>🌐 英雄榜</span></button>
         <button class="help" id="btn-career"><span>🏪 生涯商店</span></button>
+        <button class="help ui-mode-btn" id="btn-ui-mode" title="切換電腦版／手機版操作介面"><span>📱 手機版</span></button>
         <span class="career-pill" id="career-badge" title="目前職涯等級與戰利品錢包">Day 1 · Lv.1</span>
         <button class="help" id="help"><span class="help-mark">?</span><span>操作指南</span></button>
         <span class="divider"></span>
@@ -61,7 +63,15 @@
               <button type="button" class="mute-btn" id="mute-btn" aria-label="切換音效">🔊 音效</button>
               <div class="buff-chips" id="buff-chips"></div>
             </div>
-            <span class="scene-location" id="scene-location">TAIPEI, TW · 42F</span>
+            <div class="scene-top-right">
+              <button type="button" class="wallet-hud" id="wallet-hud" title="生涯現金錢包（點擊開啟生涯商店）">
+                <span aria-hidden="true">💵</span>
+                <span class="wallet-label">現金</span>
+                <strong id="wallet-cash">NT$30,000</strong>
+                <span class="wallet-delta" id="wallet-delta" hidden></span>
+              </button>
+              <span class="scene-location" id="scene-location">TAIPEI, TW · 42F</span>
+            </div>
           </div>
           <aside class="immersive-hud" id="immersive-hud" aria-label="全螢幕即時看板">
             <div class="hud-top-row">
@@ -72,6 +82,7 @@
             <div class="hud-account">
               <span>淨值 <strong id="hud-equity">$10,000.00</strong></span>
               <span>損益 <strong id="hud-pnl">+$0.00</strong></span>
+              <span>現金 <strong id="hud-wallet">NT$30,000</strong></span>
               <div class="hud-btns">
                 <button type="button" id="hud-map">地圖</button>
                 <button type="button" id="hud-pk">PK榜</button>
@@ -98,6 +109,29 @@
           </div>
           <div class="frame-corner tl"></div><div class="frame-corner tr"></div><div class="frame-corner bl"></div><div class="frame-corner br"></div>
           <span class="crosshair" id="crosshair" hidden>+</span>
+          <div class="bike-hud" id="bike-hud" hidden>
+            <span class="bike-badge">🚲 YouBike 2.0 騎乘中</span>
+            <strong id="bike-speed">0 km/h</strong>
+            <span class="bike-hud-keys"><kbd>W</kbd>加速 <kbd>S</kbd>煞車 <kbd>A</kbd><kbd>D</kbd>轉向 <kbd>Space</kbd>車鈴 <kbd>Q</kbd>下車</span>
+          </div>
+          <div class="mobile-controls" id="mobile-controls" hidden aria-label="手機觸控操作">
+            <div class="mobile-joy-base" id="mobile-joy-base" aria-label="移動與騎車搖桿">
+              <div class="mobile-joy-ring"></div>
+              <div class="mobile-joy-knob" id="mobile-joy-knob"></div>
+              <span class="mobile-joy-hint" id="mobile-joy-hint">移動</span>
+            </div>
+            <div class="mobile-actions" id="mobile-actions">
+              <button type="button" class="mob-btn mob-attack" id="mob-attack" hidden>💥 攻擊</button>
+              <div class="mob-bike-row" id="mob-bike-row" hidden>
+                <button type="button" class="mob-btn mob-bell" id="mob-bike-bell" hidden>🔔 車鈴</button>
+                <button type="button" class="mob-btn mob-bike" id="mob-bike-toggle">🚲 騎車</button>
+              </div>
+              <div class="mob-primary-row">
+                <button type="button" class="mob-btn mob-phone" id="mob-phone">📱 下單</button>
+                <button type="button" class="mob-btn mob-interact" id="mob-interact">⚡ 互動</button>
+              </div>
+            </div>
+          </div>
           <div class="scene-caption">
             <div class="scene-title-block">
               <div class="scene-kicker" id="scene-kicker">FIRST-PERSON VIEW · 42F</div>
@@ -113,7 +147,7 @@
           <div class="fallback" id="fallback" hidden>此瀏覽器無法顯示 3D 場景。仍可使用下方交易終端。</div>
         </div>
         <div class="control-strip">
-          <div class="control-hints"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動</span><span><i class="mouse-icon"></i> 滑鼠環視</span><span><kbd>E</kbd> 互動</span><span><kbd>M</kbd> 地圖</span><span><kbd>TAB</kbd> 帳本</span><span><kbd>SHIFT</kbd> PK榜</span><span><kbd>1</kbd><kbd>2</kbd> 槍/刀</span><span><kbd>F</kbd> 全螢幕</span><span><kbd>ESC</kbd> 釋放游標</span></div>
+          <div class="control-hints"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移動</span><span><i class="mouse-icon"></i> 滑鼠環視</span><span><kbd>E</kbd> 互動</span><span><kbd>P</kbd> 手機操盤</span><span><kbd>M</kbd> 地圖</span><span><kbd>TAB</kbd> 帳本</span><span><kbd>SHIFT</kbd> PK榜</span><span><kbd>1</kbd><kbd>2</kbd> 槍/刀</span><span><kbd>F</kbd> 全螢幕</span><span><kbd>ESC</kbd> 釋放游標</span></div>
           <div class="gag-strip" id="floor-strip">
             <button type="button" class="gag-btn" id="btn-floor-map" title="按下 M 開啟信義區・華西街立體導覽地圖">🗺️ 地圖(M)</button>
             <button type="button" class="gag-btn" id="btn-pk" title="按下 Shift 查看四人操盤 PK 戰績榜">🏆 PK戰績</button>
@@ -126,15 +160,25 @@
             <button type="button" class="gag-btn" id="btn-coffee" title="狂乾濃縮咖啡">☕ 喝咖啡</button>
             <button type="button" class="gag-btn" id="btn-coin" title="擲命運硬幣決定買賣">🪙 擲硬幣</button>
             <button type="button" class="gag-btn" id="btn-event" title="隨機觸發川普 TACO / 開戰 / 馬斯克發推等財經突發事件">⚡ 突發新聞</button>
+            <button type="button" class="gag-btn" id="btn-loan" title="績效低迷時向地下錢莊老王借高利貸週轉 (+8%利息)">🦈 信貸週轉</button>
             <button type="button" class="gag-btn danger" id="btn-panic" title="掀蓋／拍下 PANIC 一鍵清倉">🚨 PANIC</button>
             <button type="button" class="gag-btn" id="btn-scene" title="切換樓層場景">🌬️ 43F天台</button>
             <button type="button" class="gag-btn" id="btn-taipei" title="搭電梯下樓逛台北（放假開放）">🏖️ 逛台北</button>
           </div>
           <div class="gag-strip" id="taipei-strip" hidden>
             <button type="button" class="gag-btn" id="btn-taipei-map">🗺️ 地圖(M)</button>
-            <button type="button" class="gag-btn" id="btn-boba">🧋 買珍奶</button>
-            <button type="button" class="gag-btn" id="btn-chicken">🐔 買雞排</button>
-            <button type="button" class="gag-btn" id="btn-claw">🕹️ 夾娃娃</button>
+            <button type="button" class="gag-btn" id="btn-ubike">🚲 騎 YouBike ($10)</button>
+            <button type="button" class="gag-btn" id="btn-ubike-bell" hidden>🔔 按車鈴(Space)</button>
+            <button type="button" class="gag-btn" id="btn-familymart">🏪 全家7折 ($55)</button>
+            <button type="button" class="gag-btn" id="btn-boba">🧋 珍奶 ($60)</button>
+            <button type="button" class="gag-btn" id="btn-chicken">🐔 雞排 ($85)</button>
+            <button type="button" class="gag-btn" id="btn-stinky-tofu">🧄 臭豆腐 ($70)</button>
+            <button type="button" class="gag-btn" id="btn-oyster-omelet">🦪 蚵仔煎 ($80)</button>
+            <button type="button" class="gag-btn" id="btn-pepper-bun">🔥 胡椒餅 ($65)</button>
+            <button type="button" class="gag-btn" id="btn-bubble-waffle">🧇 雞蛋糕 ($60)</button>
+            <button type="button" class="gag-btn" id="btn-ring-toss">🎯 套圈圈 ($50)</button>
+            <button type="button" class="gag-btn" id="btn-balloon-darts">🎈 射氣球 ($50)</button>
+            <button type="button" class="gag-btn" id="btn-claw">🕹️ 夾娃娃 ($10)</button>
             <button type="button" class="gag-btn" id="btn-scooter">🛵 按喇叭</button>
             <button type="button" class="gag-btn" id="btn-back-floor">🏢 回 42F</button>
           </div>
@@ -145,16 +189,23 @@
             <button type="button" class="gag-btn" id="btn-er-doc">👨‍⚕️ 問診陳醫師</button>
             <button type="button" class="gag-btn" id="btn-er-exit">🚕 辦理出院回 42F</button>
           </div>
+          <div class="gag-strip" id="mansion-strip" hidden>
+            <button type="button" class="gag-btn" id="btn-mansion-map">🗺️ 地圖(M)</button>
+            <button type="button" class="gag-btn" id="btn-mansion-wine">🥂 開一瓶 Dom Pérignon</button>
+            <button type="button" class="gag-btn" id="btn-mansion-car">🏎️ 鑑賞旋轉超跑</button>
+            <button type="button" class="gag-btn" id="btn-mansion-butler">🎩 詢問管家</button>
+            <button type="button" class="gag-btn" id="btn-mansion-exit">🛗 搭超跑電梯回 42F</button>
+          </div>
         </div>
       </section>
       <aside class="watch panel">
-        <div class="panel-head"><div class="eyebrow" id="watch-eyebrow">MARKET WATCH · 3,010 INSTRUMENTS</div><span class="small-indicator"><i></i><i></i><i></i><i></i></span></div>
+        <div class="panel-head"><div class="eyebrow" id="watch-eyebrow">MARKET WATCH · 3,016 INSTRUMENTS</div><span class="small-indicator"><i></i><i></i><i></i><i></i></span></div>
         <h2>行情觀察</h2>
         <div class="watch-tools">
-          <input type="search" id="watch-search" class="watch-search" placeholder="搜尋美股市值前 3000 檔 / 前 10 大 ETF（如 KO, VOO, GME）" autocomplete="off">
+          <input type="search" id="watch-search" class="watch-search" placeholder="搜尋美股市值前 3000 檔 / 美股 ETF（如 KO, VOO, GME）" autocomplete="off">
           <div class="watch-tabs" id="watch-tabs">
             <button type="button" data-cat="popular" class="chosen">精選</button>
-            <button type="button" data-cat="etf" id="tab-etf">ETF前10</button>
+            <button type="button" data-cat="etf" id="tab-etf">美股 ETF</button>
             <button type="button" data-cat="stocks" id="tab-stocks">市值3000</button>
             <button type="button" data-cat="rivals">PK持股</button>
           </div>

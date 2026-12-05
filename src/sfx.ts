@@ -14,6 +14,8 @@ export type SoundEffect =
   | 'hit'
   | 'equip'
   | 'siren'
+  | 'bike-bell'
+  | 'cash'
 
 const MUTE_KEY = 'night-desk:muted'
 
@@ -178,6 +180,16 @@ export class SoundBoard {
           this.tone(ctx, 'sawtooth', 520, 880, 0, 0.22, 0.11)
           this.tone(ctx, 'sawtooth', 880, 520, 0.22, 0.24, 0.11)
           this.tone(ctx, 'sawtooth', 520, 880, 0.48, 0.24, 0.11)
+          break
+        case 'bike-bell':
+          this.tone(ctx, 'sine', 2180, 2140, 0, 0.16, 0.11)
+          this.tone(ctx, 'sine', 3280, 3220, 0, 0.14, 0.06)
+          this.tone(ctx, 'sine', 2180, 2140, 0.11, 0.22, 0.11)
+          this.tone(ctx, 'sine', 3280, 3220, 0.11, 0.18, 0.06)
+          break
+        case 'cash':
+          this.tone(ctx, 'sine', 1046.5, 1046.5, 0, 0.07, 0.08)
+          this.tone(ctx, 'sine', 1567.98, 1567.98, 0.055, 0.16, 0.09)
           break
       }
     } catch {

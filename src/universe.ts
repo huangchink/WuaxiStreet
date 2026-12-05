@@ -25,7 +25,8 @@ export const ALL_INSTRUMENTS: readonly InstrumentInfo[] = UNIVERSE_TUPLES.map(
   }),
 )
 
-export const TOP_10_ETFS: readonly InstrumentInfo[] = ALL_INSTRUMENTS.filter(item => item.kind === 'etf')
+export const US_ETFS: readonly InstrumentInfo[] = ALL_INSTRUMENTS.filter(item => item.kind === 'etf')
+export const TOP_10_ETFS = US_ETFS.filter(item => item.rank >= 1 && item.rank <= 10)
 export const TOP_3000_STOCKS: readonly InstrumentInfo[] = ALL_INSTRUMENTS.filter(item => item.kind === 'stock')
 
 export const INSTRUMENT_MAP: ReadonlyMap<string, InstrumentInfo> = new Map([
@@ -69,10 +70,10 @@ export function searchInstruments(
 
   let pool: readonly InstrumentInfo[]
   if (q.length > 0 && category === 'popular') {
-    // Searching from the default "featured" tab searches across all 3,010 instruments.
+    // Searching from the default "featured" tab searches across the full catalog.
     pool = ALL_INSTRUMENTS
   } else if (category === 'etf') {
-    pool = TOP_10_ETFS
+    pool = US_ETFS
   } else if (category === 'stocks') {
     pool = TOP_3000_STOCKS
   } else if (category === 'rivals') {

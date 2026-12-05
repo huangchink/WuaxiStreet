@@ -6,13 +6,22 @@ import { SYMBOLS, TradingEngine } from '../src/engine.ts';
 import { Market, startMassive } from './market.mjs';
 import { closingReader } from './closes.mjs';
 import { quoteReader } from './quotes.mjs';
+import { createLeaderboardStore, handleLeaderboardHttp } from './leaderboard.mjs';
 
 const sessionLifetime = 30 * 60000;
 const defaultOrigins = 'http://localhost:5173,http://127.0.0.1:5173';
 const marketState = status => status.market === 'closed' ? 'closed'
   : status.market === 'open' && status.connection === 'online' ? 'open' : 'disconnected';
 
-export function createService({ market, readCloses, readQuotes = quoteReader(), origins = defaultOrigins, now = Date.now, maxSessions = 64 }) {
+export function createService({
+  market,
+  readCloses,
+  readQuotes = quoteReader(),
+  leaderboard = createLeaderboardStore(null),
+  origins = defaultOrigins,
+  now = Date.now,
+  maxSessions = 64,
+}) {
   const allowed = new Set(origins.split(',').map(origin => origin.trim()).filter(Boolean));
   const sessions = new Map();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 2048, perMessageDeflate: false });
@@ -24,6 +33,10 @@ export function createService({ market, readCloses, readQuotes = quoteReader(), 
     response.setHeader('Vary', 'Origin');
     const urlObj = new URL(request.url ?? '/', 'http://localhost');
     const pathname = urlObj.pathname;
+    if (pathname === '/api/leaderboard') {
+      await handleLeaderboardHttp(request, response, leaderboard);
+      return;
+    }
     if (!['/api/status','/api/closes','/api/quotes'].includes(pathname)) { response.writeHead(404).end(); return; }
     if (request.method !== 'GET') { response.writeHead(405, { Allow: 'GET' }).end(); return; }
     if (pathname === '/api/closes') {

@@ -16,6 +16,13 @@ const BASE_ETFS = [
   { symbol: 'IEFA', name: 'iShares Core MSCI EAFE ETF (歐澳遠東)', price: 93.30, changePct: 0.22, capBillions: 130, rank: 8 },
   { symbol: 'VTV', name: 'Vanguard Value ETF (大型價值股)', price: 223.42, changePct: 0.19, capBillions: 138, rank: 9 },
   { symbol: 'BND', name: 'Vanguard Total Bond Market ETF (全美總體債券)', price: 71.26, changePct: 0.08, capBillions: 125, rank: 10 },
+  // Additional watchlist ETFs. Zero denotes an unranked fund with no AUM snapshot.
+  { symbol: 'BUG', name: 'Global X Cybersecurity ETF（網路資安）', price: 51.06, changePct: 3.68, capBillions: 0, rank: 0 },
+  { symbol: 'EWT', name: 'iShares MSCI Taiwan ETF（台灣）', price: 90.91, changePct: 4.87, capBillions: 0, rank: 0 },
+  { symbol: 'TSMX', name: 'Direxion Daily TSM Bull 2X Shares（台積電單日正向兩倍）', price: 52.58, changePct: 6.48, capBillions: 0, rank: 0 },
+  { symbol: 'SOXQ', name: 'Invesco PHLX Semiconductor ETF（費城半導體）', price: 74.28, changePct: 2.58, capBillions: 0, rank: 0 },
+  { symbol: 'IEF', name: 'iShares 7-10 Year Treasury Bond ETF（美國 7 至 10 年期公債）', price: 91.63, changePct: -0.03, capBillions: 0, rank: 0 },
+  { symbol: 'EWY', name: 'iShares MSCI South Korea ETF（韓國）', price: 144.75, changePct: 6.54, capBillions: 0, rank: 0 },
 ];
 
 const ETF_SET = new Set(BASE_ETFS.map(e => e.symbol));
@@ -111,7 +118,7 @@ async function main() {
   ];
 
   const lines = [
-    '// Auto-generated US Top 3,000 Market-Cap Stocks + Top 10 ETFs',
+    '// Auto-generated US Top 3,000 Market-Cap Stocks + ETFs',
     '// Tuple: [symbol, name, price, changePct, capBillions, kind, rank]',
     "export type RawInstrumentTuple = readonly [string, string, number, number, number, 'stock' | 'etf', number]",
     'export const UNIVERSE_TUPLES: readonly RawInstrumentTuple[] = [',

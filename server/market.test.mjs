@@ -202,3 +202,48 @@ test('GET /api/quotes exposes quoteReader payload with CORS check', async t => {
   assert.equal(body.available, true);
   assert.equal(body.session.session, 'pre');
 });
+
+test('GET and POST /api/leaderboard maintain 3 boards and validate submissions', async t => {
+  const service = createService({
+    market: new Market(),
+    origins: origin,
+    readQuotes: async () => ({ available: false }),
+  });
+  const url = await listen(service);
+  t.after(() => service.close());
+
+  const initRes = await fetch(url + '/api/leaderboard', { headers: { Origin: origin } });
+  assert.equal(initRes.status, 200);
+  const initBoards = await initRes.json();
+  assert.ok(Array.isArray(initBoards.heroes) && initBoards.heroes.length >= 1);
+  assert.ok(Array.isArray(initBoards.leeks) && initBoards.leeks.length >= 1);
+  assert.ok(Array.isArray(initBoards.hospital) && initBoards.hospital.length >= 1);
+
+  const badRes = await fetch(url + '/api/leaderboard', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ playerName: '   ' }),
+  });
+  assert.equal(badRes.status, 400);
+
+  const postRes = await fetch(url + '/api/leaderboard', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      playerName: '測試大鱷阿明',
+      rankTitle: 'Lv.4 華西街傳奇大鱷',
+      market: 'tw',
+      modeLabel: '台股測試',
+      returnPct: 25.5,
+      pnlTwd: 76500,
+      totalNetProfitTwd: 1_250_000,
+      hospitalVisitsCount: 7,
+      badge: '🏯 信義區旋轉豪宅潛在屋主',
+    }),
+  });
+  assert.equal(postRes.status, 200);
+  const postData = await postRes.json();
+  assert.equal(postData.ok, true);
+  assert.equal(postData.heroes[0].playerName, '測試大鱷阿明');
+  assert.equal(postData.hospital[0].playerName, '測試大鱷阿明');
+});

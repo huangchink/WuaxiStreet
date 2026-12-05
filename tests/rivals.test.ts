@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { TradingEngine, holdingStats } from '../src/engine.ts'
+import { TradingEngine, holdingStats, isEtfSymbol } from '../src/engine.ts'
 import { getNpcReaction } from '../src/comedy.ts'
 import {
   ALL_INSTRUMENTS,
@@ -17,11 +17,11 @@ import {
   RivalLeague,
 } from '../src/rivals.ts'
 
-test('收錄美股市值前 3,000 檔個股與前 10 大 ETF 共 3,010 檔且皆可檢索', () => {
+test('收錄美股市值前 3,000 檔個股與 16 檔 ETF 共 3,016 檔且皆可檢索', () => {
   assert.equal(TOP_10_ETFS.length, 10)
   assert.equal(TOP_3000_STOCKS.length, 3000)
-  assert.equal(ALL_INSTRUMENTS.length, 3010)
-  assert.equal(new Set(ALL_INSTRUMENTS.map(i => i.symbol)).size, 3010)
+  assert.equal(ALL_INSTRUMENTS.length, 3016)
+  assert.equal(new Set(ALL_INSTRUMENTS.map(i => i.symbol)).size, 3016)
 
   for (const sym of ['VOO', 'IVV', 'SPY', 'VTI', 'QQQ', 'VEA', 'VUG', 'IEFA', 'VTV', 'BND']) {
     const info = getInstrument(sym)
@@ -36,9 +36,14 @@ test('收錄美股市值前 3,000 檔個股與前 10 大 ETF 共 3,010 檔且皆
     assert.ok(TOP_3000_STOCKS[i - 1]!.capBillions >= TOP_3000_STOCKS[i]!.capBillions)
   }
 
+  for (const symbol of ['BUG', 'EWT', 'TSMX', 'SOXQ', 'IEF', 'EWY']) {
+    assert.ok(isEtfSymbol(symbol))
+    assert.equal(searchInstruments(symbol, 'etf')[0]?.symbol, symbol)
+    assert.equal(searchInstruments(symbol, 'all')[0]?.kind, 'etf')
+  }
   const vooMatches = searchInstruments('voo', 'all', 5)
   assert.equal(vooMatches[0]?.symbol, 'VOO')
-  assert.equal(searchInstruments('', 'etf', 20).length, 10)
+  assert.equal(searchInstruments('', 'etf', 20).length, 16)
 })
 
 test('TradingEngine 可對市值前 3,000 檔與 ETF 下單成交並正確計算持股損益', () => {

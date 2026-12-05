@@ -1,8 +1,20 @@
 import type { Snapshot } from './engine.ts'
 import type { UsSession } from './sessions.ts'
 
-export type SceneId = 'floor' | 'rooftop' | 'taipei' | 'yacht' | 'park' | 'er'
-export type NpcId = 'kevin' | 'ahzhe' | 'auntie' | 'kai' | 'senpai' | 'banini' | 'qingliu' | 'buffett' | 'doctor'
+export type SceneId = 'floor' | 'rooftop' | 'taipei' | 'yacht' | 'park' | 'er' | 'mansion'
+export type NpcId =
+  | 'kevin'
+  | 'ahzhe'
+  | 'auntie'
+  | 'kai'
+  | 'senpai'
+  | 'banini'
+  | 'qingliu'
+  | 'buffett'
+  | 'doctor'
+  | 'zhezhe'
+  | 'boss'
+  | 'butler'
 export type InteractId =
   | 'terminal'
   | 'woodfish'
@@ -25,12 +37,24 @@ export type InteractId =
   | 'shout'
   | 'boba'
   | 'chicken'
+  | 'stinky-tofu'
+  | 'oyster-omelet'
+  | 'pepper-bun'
+  | 'bubble-waffle'
+  | 'ring-toss'
+  | 'balloon-darts'
   | 'claw'
   | 'scooter'
+  | 'familymart'
+  | 'ubike-dock'
+  | 'ubike-parked'
+  | 'tourist-chat'
   | 'champagne'
   | 'cardboard'
   | 'iv-drip'
   | 'er-bill'
+  | 'mansion-wine'
+  | 'mansion-car'
   | 'npc-kevin'
   | 'npc-ahzhe'
   | 'npc-auntie'
@@ -40,6 +64,9 @@ export type InteractId =
   | 'npc-qingliu'
   | 'npc-buffett'
   | 'npc-doctor'
+  | 'npc-zhezhe'
+  | 'npc-boss'
+  | 'npc-butler'
 
 export interface ComedyStats {
   woodfishHits: number
@@ -53,6 +80,7 @@ export interface ComedyStats {
   clawPlays: number
   bobaDrinks: number
   knockedOut: boolean
+  usedLoan: boolean
 }
 
 export function createComedyStats(): ComedyStats {
@@ -68,6 +96,7 @@ export function createComedyStats(): ComedyStats {
     clawPlays: 0,
     bobaDrinks: 0,
     knockedOut: false,
+    usedLoan: false,
   }
 }
 
@@ -193,6 +222,107 @@ export function drawClawPrize(random: () => number = Math.random): ClawPrize {
   if (roll < 0.85) return CLAW_PRIZES[2]!
   return CLAW_PRIZES[3]!
 }
+
+export interface NightMarketGameResult {
+  tier: 'jackpot' | 'win' | 'small' | 'miss'
+  title: string
+  message: string
+  rewardTwd: number
+  meritBonus: number
+}
+
+export function drawNightMarketGame(
+  game: 'ring-toss' | 'balloon-darts',
+  rng: () => number = Math.random,
+): NightMarketGameResult {
+  const roll = rng()
+  if (game === 'ring-toss') {
+    if (roll < 0.12) {
+      return {
+        tier: 'jackpot',
+        title: '🎯 套中壓軸最大尊金牛存錢筒！',
+        message: '全場遊客鼓掌歡呼！老闆咬牙掏出獎金紅包 NT$150，功德 +3！',
+        rewardTwd: 150,
+        meritBonus: 3,
+      }
+    }
+    if (roll < 0.42) {
+      return {
+        tier: 'win',
+        title: '🎯 套中「多頭招財貓」布偶！',
+        message: '準度堪比當沖鎖單！獲頒現金獎金 NT$80，功德 +1！',
+        rewardTwd: 80,
+        meritBonus: 1,
+      }
+    }
+    if (roll < 0.75) {
+      return {
+        tier: 'small',
+        title: '🎯 套中安慰獎「機房綠乖乖」一包！',
+        message: '退回部分飲料券現金 NT$20，保佑明天開盤系統順暢，功德 +1！',
+        rewardTwd: 20,
+        meritBonus: 1,
+      }
+    }
+    return {
+      tier: 'miss',
+      title: '🎯 塑膠圈全部彈飛啦！',
+      message: '老闆笑咪咪遞水：「少年仔，這跟追高一樣不能太用力啦！」',
+      rewardTwd: 0,
+      meritBonus: 0,
+    }
+  }
+
+  if (roll < 0.12) {
+    return {
+      tier: 'jackpot',
+      title: '🎈 百發百中！射破整排金色氣球！',
+      message: '神射手降臨夜市！老闆直接奉上頭獎獎金 NT$150，功德 +3！',
+      rewardTwd: 150,
+      meritBonus: 3,
+    }
+  }
+  if (roll < 0.42) {
+    return {
+      tier: 'win',
+      title: '🎈 連破五顆！帶走大娃娃與紅包！',
+      message: '準心比停損單還穩！贏得現金獎金 NT$80，功德 +1！',
+      rewardTwd: 80,
+      meritBonus: 1,
+    }
+  }
+  if (roll < 0.75) {
+    return {
+      tier: 'small',
+      title: '🎈 射破三顆氣球・領取小獎！',
+      message: '獲得夜市現金折價券 NT$20 與脆皮雞排折價微笑，功德 +1！',
+      rewardTwd: 20,
+      meritBonus: 1,
+    }
+  }
+  return {
+    tier: 'miss',
+    title: '🎈 飛鏢全擦邊彈開！',
+    message: '老闆攤手：「氣球老闆有灌少一點氣啦…下次再來！」',
+    rewardTwd: 0,
+    meritBonus: 0,
+  }
+}
+
+export const NIGHT_MARKET_TOURIST_LINES: readonly string[] = [
+  '遊客小美：「剛買的豪大雞排真的比臉還大，一口珍奶一口雞排超幸福！」',
+  '遊客阿傑：「前面深坑臭豆腐香到十條街外都聞得到，排隊也甘願～」',
+  '大學生阿凱：「騎 YouBike 2.0 逛信義夜市也太方便了吧，前面還看得到 101！」',
+  '情侶檔：「你看那個穿西裝的人一直站在保夾娃娃機前哭，好像叫什麼阿哲…」',
+  '日本觀光客：「台灣夜市の蚵仔煎と胡椒餅、最高です！太好吃了！」',
+  '下班族：「今天台美股都休市，終於不用盯 K 線圖可以好好逛夜市了！」',
+  '路人阿伯：「胡椒餅剛出窯超燙，吃的時候小心別像追高一樣燙到嘴巴！」',
+  'YouBike 騎士：「叮鈴鈴～前面這條綠色單車道可以直接騎去拍台北 101 喔！」',
+  '學生妹：「全家門口的穿囚服吉伊卡哇也太可愛了吧，居然在抱友善食光貼紙！」',
+  '老饕大哥：「饒河窯烤胡椒餅配全糖大冰奶，是信義區宵夜最強組合！」',
+  '夜市常客：「剛剛看有人套圈圈一甩就套中金牛，根本天選之手！」',
+  '外國旅人：「The lanterns and Taipei 101 view from this night market are amazing!」',
+]
 
 export interface NpcState {
   id: NpcId
@@ -457,6 +587,66 @@ export function getNpcReaction(id: NpcId, context: NpcContext): NpcState {
     }
   }
 
+  if (id === 'zhezhe') {
+    return {
+      id: 'zhezhe',
+      name: '全台灣最強分析師 哲哲',
+      role: '190吋折折新聞台本尊',
+      mood: pnl < 0 ? 'nagging' : 'happy',
+      prop: 'phone',
+      line: pickLine(
+        pnl < 0
+          ? [
+              '是不能套是不是？巴菲特沒被套過是不是！你不要一點點賠你就受不了了好不好！',
+              '看著我的眼睛——我知道你還有錢！抽屜定存跟私房錢快拿去加碼 0050！',
+              '我沒有說賭不好，可是你不要騙自己在投資嘛！抱緊市值型大盤 ETF，最壞的情況已經過去了！',
+            ]
+          : [
+              '一切盡在預告中！我早就叫你買 0050、VOO，現在噴出創高，空手仔連車尾燈都看不到！',
+              '哲哲一億對帳單直接攤開給你看，這就是全台灣最強分析師的信仰底氣！',
+            ],
+        variant,
+      ),
+    }
+  }
+
+  if (id === 'boss') {
+    return {
+      id: 'boss',
+      name: '董事長 Jenson',
+      role: '華西街42F魚缸室掌門',
+      mood: pnl >= 0 ? 'happy' : 'nagging',
+      prop: 'can',
+      line: pickLine(
+        pnl < 0
+          ? [
+              '我在裡面練果嶺推桿都看到你螢幕一片綠了，績效跌破 -10% 就準備自己走去大安公園報到！',
+              '華西街不養閒人，虧錢還敢敲魚缸門？回桌上把績效打回正報酬再來見我！',
+            ]
+          : [
+              '推桿進洞！你這手盤感不錯，只要今日 PK 衝上第一名我就現場發 NT$15,000 分紅獎金！',
+              '做得好！42F 的電費跟香檳都是你賺回來的，保持這個節奏衝上陶朱隱園旋轉豪宅！',
+            ],
+        variant,
+      ),
+    }
+  }
+
+  if (id === 'butler') {
+    return {
+      id: 'butler',
+      name: '私人管家 Sebastian',
+      role: '信義區旋轉豪宅總管',
+      mood: 'happy',
+      prop: 'champagne',
+      line: pickLine([
+        '主人您好，您的義大利紅色超跑已經停妥在 42F 以上旋轉展台，Dom Pérignon 香檳也冰鎮好了。',
+        '從這座旋轉天空陽台俯瞰台北 101 夜景，華西街其他還在追高殺低的操盤手連車尾燈都看不到呢。',
+        '若還想回交易廳收割最後一波尾盤，搭乘南側專用超跑電梯即可直達 42F！',
+      ], variant),
+    }
+  }
+
   return {
     id: 'senpai',
     name: '43F 天台吹風前輩',
@@ -497,6 +687,16 @@ export function evaluateShiftRoast(account: Snapshot, stats: ComedyStats): Shift
       title: '績效跌破 -30% 就算了，人還被散戶抬進信義區急診室',
       comment: '憤怒散戶衝進 42F 把你的鍵盤跟腦袋一起敲暈！系統已強制市價平倉所有部位，並從戰利品錢包扣除 NT$30,000 急診與設備維修費。',
       recommendedScene: 'er',
+      statsLine,
+    }
+  }
+
+  if (stats.usedLoan && account.pnl < 0) {
+    return {
+      badge: '🧋 信義手搖飲店打工還債生',
+      title: '借了高利貸還是買在阿呆谷，老王已經帶人堵在電梯口',
+      comment: '連本帶利 8% 利息沒還清，只好下樓去信義區手搖飲店打工搖珍珠奶茶慢慢還債！',
+      recommendedScene: 'taipei',
       statsLine,
     }
   }
@@ -552,6 +752,15 @@ export function evaluateShiftRoast(account: Snapshot, stats: ComedyStats): Shift
       title: '翠綠鮮嫩，連金牛祭壇都還沒來得及拯救',
       comment: '小虧當買教訓，43F 天台的信義區晚風很涼，去吹一下再回來敲木魚翻身吧！',
       recommendedScene: 'park',
+      statsLine,
+    }
+  }
+  if (account.pnl >= 350) {
+    return {
+      badge: '🏯 信義區旋轉豪宅潛在屋主',
+      title: '超跑直接停進 42F 以上旋轉天空客廳！今晚直衝豪宅慶功',
+      comment: '這波暴賺足以在陶朱隱園旋轉陽台開香檳！私人管家與義大利超跑展台已經點亮燈光等你入住。',
+      recommendedScene: 'mansion',
       statsLine,
     }
   }

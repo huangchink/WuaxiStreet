@@ -1,3 +1,4 @@
+import { getInstrument } from './universe.ts'
 export const SYMBOLS = ['AAPL', 'MSFT', 'NVDA'] as const
 export type CoreSymbolId = typeof SYMBOLS[number]
 export type SymbolId = string
@@ -70,6 +71,8 @@ export interface Snapshot {
   liquidatedCount: number
   maxLeverage: number
   allowShort: boolean
+  loanPrincipal: number
+  loanCount: number
 }
 
 export interface HoldingStats {
@@ -86,7 +89,6 @@ export const QUOTE_FRESH_MS = 15_000
 export const ORDER_TIMEOUT_MS = 15_000
 const HISTORY_LIMIT = 180
 const MICRODOLLARS = 1_000_000
-const US_ETF_SET = new Set(['VOO', 'IVV', 'SPY', 'VTI', 'QQQ', 'VEA', 'VUG', 'IEFA', 'VTV', 'BND'])
 
 function toUnits(dollars: number): bigint {
   const scaled = Math.round(dollars * MICRODOLLARS)
@@ -109,7 +111,7 @@ function scaleRateUnits(amountUnits: bigint, rate: number): bigint {
 }
 
 export function isEtfSymbol(symbol: string): boolean {
-  return /^00\d{2,4}[A-Z]?\.TWO?$/.test(symbol) || US_ETF_SET.has(symbol)
+  return /^00\d{2,4}[A-Z]?\.TWO?$/.test(symbol) || getInstrument(symbol)?.kind === 'etf'
 }
 
 export function isSymbol(value: unknown): value is SymbolId {
@@ -153,12 +155,14 @@ export function computeMa(values: readonly number[], period = 5): (number | null
 
 /** One account and one event stream per shift. Supports cash, margin, short selling, fees/tax, and limit/stop orders. */
 export class TradingEngine {
-  private readonly initialUnits: bigint
+  private initialUnits: bigint
   private cashUnits: bigint
   private totalFeeUnits = 0n
   private totalTaxUnits = 0n
   private liquidatedCount = 0
   private liquidationSeq = 0
+  private loanPrincipalUnits = 0n
+  private loanCount = 0
   private options: Required<EngineOptions>
   private readonly positions: Record<SymbolId, number> = { AAPL: 0, MSFT: 0, NVDA: 0 }
   private readonly quotes: Partial<Record<SymbolId, Tick>> = {}
@@ -469,6 +473,32 @@ export class TradingEngine {
     this.liquidatedCount += 1
   }
 
+  /** Borrows emergency liquidity from Wang; adds principal to cash and principal*(1+interestRate) to initial capital. */
+  borrowLoan(
+    principal: number,
+    interestRate = 0.08,
+  ): { ok: boolean; reason?: string; principal: number; fee: number; repayment: number } {
+    if (this.settled) {
+      return { ok: false, reason: '本班已結算，無法借款週轉', principal: 0, fee: 0, repayment: 0 }
+    }
+    if (!Number.isFinite(principal) || principal <= 0 || !Number.isFinite(interestRate) || interestRate < 0) {
+      return { ok: false, reason: '無效的借款金額或利率', principal: 0, fee: 0, repayment: 0 }
+    }
+    const principalUnits = toUnits(principal)
+    const repayUnits = toUnits(principal * (1 + interestRate))
+    const feeUnits = repayUnits - principalUnits
+    this.cashUnits += principalUnits
+    this.initialUnits += repayUnits
+    this.loanPrincipalUnits += repayUnits
+    this.loanCount += 1
+    return {
+      ok: true,
+      principal: inDollars(principalUnits),
+      fee: inDollars(feeUnits),
+      repayment: inDollars(repayUnits),
+    }
+  }
+
   settle(now = Date.now()): Snapshot {
     this.expire(now)
     for (const order of this.pending) this.cancel(order, '本班已結算')
@@ -570,6 +600,8 @@ export class TradingEngine {
       liquidatedCount: this.liquidatedCount,
       maxLeverage: this.options.maxLeverage,
       allowShort: this.options.allowShort,
+      loanPrincipal: inDollars(this.loanPrincipalUnits),
+      loanCount: this.loanCount,
     }
   }
 }

@@ -409,7 +409,7 @@ export class RivalLeague {
         'player',
         '你（華西街操盤手）',
         '主角交易員',
-        isTw ? '自選台股上市＋上櫃＋ETF' : '自選 3,000 檔美股＋10 大 ETF',
+        isTw ? '自選台股上市＋上櫃＋ETF' : '自選 3,000 檔美股＋16 檔 ETF',
         playerStart,
         playerEquity,
         playerHoldings,

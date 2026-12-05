@@ -7,6 +7,11 @@ export type UpgradeId =
   | 'gold_woodfish'
   | 'espresso_pro'
   | 'riot_door'
+  | 'gold_keyboard'
+  | 'rolex_clock'
+  | 'gold_bull_statue'
+  | 'dadaocheng_yacht_pass'
+  | 'xinyi_mansion_deed'
 
 export type AchievementId =
   | 'first_trade'
@@ -20,6 +25,9 @@ export type AchievementId =
   | 'millionaire'
   | 'scenario_clear'
   | 'er_martyr'
+  | 'loan_shark_winner'
+  | 'yacht_owner'
+  | 'mansion_owner'
 
 export interface UpgradeItem {
   id: UpgradeId
@@ -62,6 +70,7 @@ export interface ShiftRecord {
 
 export interface CareerSave {
   version: 1
+  playerName: string
   day: number
   totalNetProfitTwd: number
   walletTwd: number
@@ -138,6 +147,41 @@ export const UPGRADE_CATALOG: readonly UpgradeItem[] = [
     costTwd: 45_000,
     effect: '散戶暴動衝進來時：手槍／西瓜刀傷害 +40%，受到傷害減少 35%！',
   },
+  {
+    id: 'gold_keyboard',
+    icon: '⌨️',
+    name: '24K 黃金機械鍵盤',
+    costTwd: 38_000,
+    effect: '42F 主桌鍵盤升級純金打造，敲單尊榮質感＋自帶富貴氣場。',
+  },
+  {
+    id: 'rolex_clock',
+    icon: '⌚',
+    name: '綠金勞力士陀飛輪桌鐘',
+    costTwd: 68_000,
+    effect: '42F 交易桌左側擺放綠金桌鐘，奢華計時、分秒必賺。',
+  },
+  {
+    id: 'gold_bull_statue',
+    icon: '🐂',
+    name: '純金華爾街衝鋒金牛像',
+    costTwd: 88_000,
+    effect: '42F 主桌右側鎮桌黃金巨牛，每日 KPI 獎金永久額外 +20%！',
+  },
+  {
+    id: 'dadaocheng_yacht_pass',
+    icon: '🛥️',
+    name: '大稻埕私人遊艇會籍',
+    costTwd: 120_000,
+    effect: '解鎖《大稻埕私人遊艇》專屬登船權！隨時前往淡水河甲板開香檳慶功。',
+  },
+  {
+    id: 'xinyi_mansion_deed',
+    icon: '🏯',
+    name: '信義區旋轉豪宅權狀',
+    costTwd: 250_000,
+    effect: '解鎖《信義區旋轉豪宅》專屬入場權與屋主身分！屋頂旋轉超跑展台＋私人管家正式歸你。',
+  },
 ]
 
 export const ACHIEVEMENT_CATALOG: readonly AchievementItem[] = [
@@ -152,13 +196,64 @@ export const ACHIEVEMENT_CATALOG: readonly AchievementItem[] = [
   { id: 'millionaire', icon: '🛥️', name: '華西街大鱷', desc: '生涯累計淨利突破新台幣 500,000 元！' },
   { id: 'scenario_clear', icon: '🎬', name: '歷史見證者', desc: '完整通關一場歷史行情劇本模式。' },
   { id: 'er_martyr', icon: '🚑', name: '華西街職災烈士', desc: '在散戶暴動中被圍毆倒地，體驗被抬進信義區急診室。' },
+  { id: 'loan_shark_winner', icon: '🦈', name: '信貸翻身戰神', desc: '向地下錢莊老王借高利貸週轉，最後仍正報酬成功上岸！' },
+  { id: 'yacht_owner', icon: '🛥️', name: '大稻埕遊艇船東', desc: '購買《大稻埕私人遊艇會籍》，解鎖淡水河私人遊艇甲板。' },
+  { id: 'mansion_owner', icon: '🏯', name: '陶朱隱園旋轉屋主', desc: '購買《信義區旋轉豪宅權狀》，超跑直接搭電梯停進客廳。' },
 ]
 
 export const ER_MEDICAL_FEE_TWD = 30_000
 
+export const NIGHT_MARKET_PRICES = {
+  boba: 60,
+  chicken: 85,
+  stinkyTofu: 70,
+  oysterOmelet: 80,
+  pepperBun: 65,
+  bubbleWaffle: 60,
+  ringToss: 50,
+  balloonDarts: 50,
+  claw: 10,
+  familymart: 55,
+  ubikeRent: 10,
+} as const
+
+export function spendWallet(
+  save: CareerSave,
+  amountTwd: number,
+  itemLabel?: string,
+): { ok: boolean; spent: number; reason?: string; save: CareerSave } {
+  const cost = Math.max(0, Math.round(amountTwd))
+  if (save.walletTwd < cost) {
+    const labelPart = itemLabel ? `${itemLabel} ` : ''
+    return {
+      ok: false,
+      spent: 0,
+      reason: `現金不足！${labelPart}需要 NT$${cost.toLocaleString()}（目前錢包剩餘 NT$${save.walletTwd.toLocaleString()}）`,
+      save,
+    }
+  }
+  return {
+    ok: true,
+    spent: cost,
+    save: {
+      ...save,
+      walletTwd: save.walletTwd - cost,
+    },
+  }
+}
+
+export function earnWallet(save: CareerSave, amountTwd: number): CareerSave {
+  const gain = Math.max(0, Math.round(amountTwd))
+  return {
+    ...save,
+    walletTwd: save.walletTwd + gain,
+  }
+}
+
 export function defaultCareerSave(): CareerSave {
   return {
     version: 1,
+    playerName: '華西街操盤手',
     day: 1,
     totalNetProfitTwd: 0,
     walletTwd: 30_000,
@@ -195,6 +290,10 @@ export function loadCareer(storage: StorageLike | null = getDefaultStorage()): C
     return {
       ...defaultCareerSave(),
       ...parsed,
+      playerName:
+        typeof parsed.playerName === 'string' && parsed.playerName.trim()
+          ? parsed.playerName.trim().slice(0, 18)
+          : '華西街操盤手',
       upgrades: Array.isArray(parsed.upgrades) ? parsed.upgrades : [],
       achievements: Array.isArray(parsed.achievements) ? parsed.achievements : [],
       history: Array.isArray(parsed.history) ? parsed.history.slice(0, 15) : [],
@@ -246,6 +345,21 @@ export function getDailyGoal(day: number): DailyGoal {
   return DAILY_GOALS[idx]!
 }
 
+export function getSceneUnlockRequirement(scene: string): UpgradeItem | null {
+  if (scene === 'yacht') {
+    return UPGRADE_CATALOG.find(u => u.id === 'dadaocheng_yacht_pass') ?? null
+  }
+  if (scene === 'mansion') {
+    return UPGRADE_CATALOG.find(u => u.id === 'xinyi_mansion_deed') ?? null
+  }
+  return null
+}
+
+export function isSceneUnlocked(save: CareerSave, scene: string): boolean {
+  const req = getSceneUnlockRequirement(scene)
+  return req ? save.upgrades.includes(req.id) : true
+}
+
 export function buyUpgrade(
   save: CareerSave,
   id: UpgradeId,
@@ -260,10 +374,19 @@ export function buyUpgrade(
   if (save.walletTwd < item.costTwd) {
     return { ok: false, reason: `戰利品錢包不足（需要 NT$${item.costTwd.toLocaleString()}）`, save }
   }
+  const nextUpgrades = [...save.upgrades, id]
+  const nextAchievements = [...save.achievements]
+  if (id === 'xinyi_mansion_deed' && !nextAchievements.includes('mansion_owner')) {
+    nextAchievements.push('mansion_owner')
+  }
+  if (id === 'dadaocheng_yacht_pass' && !nextAchievements.includes('yacht_owner')) {
+    nextAchievements.push('yacht_owner')
+  }
   const updated: CareerSave = {
     ...save,
     walletTwd: save.walletTwd - item.costTwd,
-    upgrades: [...save.upgrades, id],
+    upgrades: nextUpgrades,
+    achievements: nextAchievements,
   }
   return { ok: true, save: updated }
 }
@@ -282,6 +405,7 @@ export interface SettlementSummaryInput {
   marginCallsInShift: number
   scenarioCompleted: boolean
   knockedOutInShift?: boolean
+  usedLoanInShift?: boolean
 }
 
 export interface SettlementOutcome {
@@ -310,7 +434,8 @@ export function recordShiftSettlement(
     else goalCompleted = pnlTwd > 0 && input.marginCallsInShift === 0
   }
 
-  const bonusTwd = goalCompleted ? goal.rewardTwd : 0
+  const kpiMultiplier = save.upgrades.includes('gold_bull_statue') ? 1.2 : 1
+  const bonusTwd = goalCompleted ? Math.round(goal.rewardTwd * kpiMultiplier) : 0
   const medicalFeeTwd = knockedOut ? ER_MEDICAL_FEE_TWD : 0
   const earnedProfitToWallet = Math.max(0, pnlTwd)
   const nextTotalProfit = save.totalNetProfitTwd + pnlTwd - medicalFeeTwd
@@ -329,6 +454,9 @@ export function recordShiftSettlement(
     ['millionaire', nextTotalProfit >= 500_000],
     ['scenario_clear', input.scenarioCompleted],
     ['er_martyr', knockedOut],
+    ['loan_shark_winner', Boolean(input.usedLoanInShift) && !knockedOut && pnlTwd > 0],
+    ['yacht_owner', save.upgrades.includes('dadaocheng_yacht_pass')],
+    ['mansion_owner', save.upgrades.includes('xinyi_mansion_deed')],
   ]
 
   const newlyUnlocked: AchievementItem[] = []

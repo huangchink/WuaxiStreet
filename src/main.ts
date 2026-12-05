@@ -21,7 +21,7 @@ import type { SessionInfo } from './sessions';
 import {
   ALL_INSTRUMENTS,
   POPULAR_SYMBOLS,
-  TOP_10_ETFS,
+  US_ETFS,
   getInstrument,
   searchInstruments,
 } from './universe';
@@ -38,10 +38,12 @@ import {
 import { RAID_TRIGGER_RETURN_PCT, RivalLeague } from './rivals';
 import type { CompetitorStanding, MarketMode } from './rivals';
 import {
+  NIGHT_MARKET_TOURIST_LINES,
   ZHEZHE_NEWS_ITEMS,
   createComedyStats,
   drawClawPrize,
   drawFortune,
+  drawNightMarketGame,
   evaluateShiftRoast,
   flipDestinyCoin,
   getNpcReaction,
@@ -59,18 +61,35 @@ import type { MarketEvent, ScenarioId } from './events';
 import {
   ACHIEVEMENT_CATALOG,
   ER_MEDICAL_FEE_TWD,
+  NIGHT_MARKET_PRICES,
   UPGRADE_CATALOG,
   buyUpgrade,
+  earnWallet,
   getCareerRank,
   getDailyGoal,
+  getSceneUnlockRequirement,
+  isSceneUnlocked,
   loadCareer,
   recordShiftSettlement,
   resetCareer,
   saveCareer,
+  spendWallet,
 } from './career';
+import {
+  renderStatementCard,
+  downloadCanvasPng,
+  copyCanvasToClipboard,
+} from './share-card';
+import {
+  UI_MODE_STORAGE_KEY,
+  attachVirtualJoystick,
+  resolveUiMode,
+  type UiMode,
+  type VirtualJoystickHandle,
+} from './mobile';
 import type { CareerSave, SettlementOutcome, UpgradeId } from './career';
 
-type Panel = 'terminal' | 'book' | 'finish' | 'summary' | 'help' | 'mode' | 'fortune' | 'outing' | 'news' | 'pk' | 'wall' | 'menu' | 'career' | 'tutorial' | 'map';
+type Panel = 'terminal' | 'book' | 'finish' | 'summary' | 'help' | 'mode' | 'fortune' | 'outing' | 'news' | 'pk' | 'wall' | 'menu' | 'career' | 'tutorial' | 'map' | 'loan' | 'statement' | 'leaderboard';
 type Mode = 'auto' | 'practice' | 'scenario' | 'holiday' | 'live';
 
 interface UpstreamQuote {
@@ -274,6 +293,40 @@ let pointerLocked = false;
 let raidReasonText = '';
 let lastRaidEventText = '';
 let lastCoffeeHealAt = 0;
+let shiftZhezheBlessingUsed = false;
+let shiftBossBonusClaimed = false;
+let shiftLoanPrompted = false;
+let bikeState = { riding: false, speedKmh: 0, parked: false };
+let walletDeltaTimer = 0;
+let uiMode: UiMode = (() => {
+  try {
+    return resolveUiMode({
+      search: window.location.search,
+      saved: window.localStorage?.getItem(UI_MODE_STORAGE_KEY),
+      coarsePointer: window.matchMedia?.('(pointer: coarse)').matches,
+      maxTouchPoints: navigator.maxTouchPoints ?? 0,
+      viewportWidth: window.innerWidth || 1280,
+    });
+  } catch {
+    return 'desktop';
+  }
+})();
+let mobileJoystick: VirtualJoystickHandle | null = null;
+let leaderboardTab: 'heroes' | 'leeks' | 'hospital' = 'heroes';
+type LeaderboardRow = {
+  playerName: string;
+  rankTitle: string;
+  market: MarketMode;
+  modeLabel: string;
+  returnPct: number;
+  pnlTwd: number;
+  totalNetProfitTwd: number;
+  hospitalVisitsCount: number;
+  badge: string;
+  updatedAt: string;
+};
+let cachedLeaderboard: { heroes: LeaderboardRow[]; leeks: LeaderboardRow[]; hospital: LeaderboardRow[] } | null = null;
+let leaderboardLoading = false;
 const rivalLeagues: Record<MarketMode, RivalLeague> = {
   us: new RivalLeague(10_000, undefined, 'us'),
   tw: new RivalLeague(300_000, undefined, 'tw'),
@@ -282,7 +335,7 @@ const activeLeague = () => rivalLeagues[activeMarket];
 const subscribedSymbols = new Set<SymbolId>([
   ...POPULAR_SYMBOLS,
   ...US_MONITOR_SYMBOLS,
-  ...TOP_10_ETFS.map(e => e.symbol),
+  ...US_ETFS.map(e => e.symbol),
   'VT',
   'AXP', 'KO', 'BAC', 'CVX', 'OXY', 'MCO', 'CB', 'KHC', 'DVA',
   'GME', 'AMC', 'MSTR', 'SMCI', 'CVNA', 'MARA', 'RIOT', 'IONQ', 'SOUN', 'PLTR', 'TSLA', 'RKLB', 'HOOD', 'COIN',
@@ -302,7 +355,7 @@ const liveMarks: Record<SymbolId, number> = {
   ...Object.fromEntries(TW_ALL_INSTRUMENTS.map(item => [item.symbol, item.basePrice])),
 };
 const npcVariants: Record<NpcId, number> = {
-  kevin: 0, ahzhe: 0, auntie: 0, kai: 0, senpai: 0, banini: 0, qingliu: 0, buffett: 0, doctor: 0,
+  kevin: 0, ahzhe: 0, auntie: 0, kai: 0, senpai: 0, banini: 0, qingliu: 0, buffett: 0, doctor: 0, zhezhe: 0, boss: 0, butler: 0,
 };
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 
@@ -313,6 +366,7 @@ const sceneMeta: Record<SceneId, { kicker: string; title: string; location: stri
   yacht: { kicker: 'PROFIT CELEBRATION', title: '大稻埕私人遊艇', location: 'TAMSUI RIVER · VIP' },
   park: { kicker: 'BUDGET HOUSING', title: '大安森林公園紙箱區', location: 'DAAN PARK · BENCH #4' },
   er: { kicker: 'EMERGENCY ROOM · XINYI 1F', title: '台北信義區急診室', location: 'XINYI HOSPITAL · ER' },
+  mansion: { kicker: 'TAO ZHU SKY PENTHOUSE · 42F+', title: '信義區旋轉豪宅', location: 'XINYI PENTHOUSE · VIP' },
 };
 
 function toast(message: string) {
@@ -328,6 +382,88 @@ function spawnFx(text: string) {
   const pop = node('span', text, 'fx-pop');
   host.append(pop);
   window.setTimeout(() => pop.remove(), 1600);
+}
+
+function showWalletDelta(deltaTwd: number) {
+  const deltaEl = document.getElementById('wallet-delta');
+  if (!deltaEl || !deltaTwd) return;
+  deltaEl.textContent = deltaTwd > 0 ? `+NT$${deltaTwd.toLocaleString()}` : `-NT$${Math.abs(deltaTwd).toLocaleString()}`;
+  deltaEl.className = `wallet-delta ${deltaTwd > 0 ? 'gain' : 'spend'}`;
+  deltaEl.hidden = false;
+  clearTimeout(walletDeltaTimer);
+  walletDeltaTimer = window.setTimeout(() => {
+    deltaEl.hidden = true;
+  }, 2200);
+}
+
+function syncWalletElements() {
+  const cashText = `NT$${careerSave.walletTwd.toLocaleString()}`;
+  const walletCashEl = document.getElementById('wallet-cash');
+  if (walletCashEl) walletCashEl.textContent = cashText;
+  const hudWalletEl = document.getElementById('hud-wallet');
+  if (hudWalletEl) hudWalletEl.textContent = cashText;
+  const rank = getCareerRank(careerSave);
+  const badgeEl = document.getElementById('career-badge');
+  if (badgeEl) {
+    badgeEl.textContent = `Day ${careerSave.day} · Lv.${rank.level} · ${cashText}`;
+  }
+}
+
+function chargeNightMarket(costTwd: number, itemLabel: string): boolean {
+  const res = spendWallet(careerSave, costTwd, itemLabel);
+  if (!res.ok) {
+    sfx.play('talk');
+    spawnFx('💸 現金不足！回 42F 操盤賺錢吧');
+    toast(res.reason ?? '現金不足！');
+    return false;
+  }
+  careerSave = res.save;
+  saveCareer(careerSave);
+  sfx.play('cash');
+  showWalletDelta(-res.spent);
+  syncWalletElements();
+  return true;
+}
+
+function creditWallet(amountTwd: number) {
+  if (amountTwd <= 0) return;
+  careerSave = earnWallet(careerSave, amountTwd);
+  saveCareer(careerSave);
+  showWalletDelta(amountTwd);
+  syncWalletElements();
+}
+
+function ringYouBikeBell() {
+  sfx.play('bike-bell');
+  const alerted = room?.ringBikeBell() ?? 0;
+  spawnFx(alerted > 0 ? `🔔 叮鈴鈴！（驚動 ${alerted} 名夜市遊客讓路）` : '🔔 叮鈴鈴！YouBike 借過喔～');
+}
+
+function toggleOrRentYouBike() {
+  const curBike = room?.getBikeState() ?? bikeState;
+  if (activeScene !== 'taipei') return;
+  if (curBike.riding) {
+    room?.dismountBike(false);
+    sfx.play('talk');
+    spawnFx('🚲 已停好 YouBike 2.0');
+    toast('🚲 已在夜市路邊停好 YouBike 2.0！走到車旁按 E 可免費再騎上車。');
+    render();
+    return;
+  }
+  if (curBike.parked) {
+    room?.mountBike();
+    sfx.play('bike-bell');
+    spawnFx('🚲 重新騎上 YouBike 2.0！');
+    toast('🚲 已重新騎上路邊停好的 YouBike 2.0！（W 加速 / A D 轉向 / Space 車鈴 / Q 下車）');
+    render();
+    return;
+  }
+  if (!chargeNightMarket(NIGHT_MARKET_PRICES.ubikeRent, '租借 YouBike 2.0')) return;
+  room?.mountBike();
+  sfx.play('bike-bell');
+  spawnFx(`🚲 扣款 NT$${NIGHT_MARKET_PRICES.ubikeRent} · YouBike 2.0 出發！`);
+  toast(`🚲 已刷悠遊卡扣除 NT$${NIGHT_MARKET_PRICES.ubikeRent} 租借 YouBike 2.0！W 加速、S 煞車、A/D 轉向、Space 按車鈴、Q 下車！`);
+  render();
 }
 
 function setWhisper(text: string, durationMs = 7000) {
@@ -352,6 +488,7 @@ function syncCareerBuffs() {
     damageMult: hasArmor ? 1.4 : 1,
     damageTakenMult: hasArmor ? 0.65 : 1,
   });
+  room?.setLuxuryUpgrades(careerSave.upgrades);
   currentLeverage = Math.min(currentLeverage, careerMaxAllowedLeverage()) as 1 | 2 | 5;
   autoEngines.us.updateOptions(engineOptionsFor('us'));
   autoEngines.tw.updateOptions(engineOptionsFor('tw'));
@@ -528,6 +665,7 @@ async function pollQuotes() {
     const extra = Array.from(
       new Set<string>([
         selectedStockByMarket[targetMarket],
+        ...(targetMarket === 'us' && watchCategory === 'etf' ? visibleWatchSymbols : []),
         ...targetMonitorSymbols,
         ...targetBoardSymbols,
         ...leagueSymbols,
@@ -753,7 +891,7 @@ function renderWatchRows() {
     row.setAttribute('aria-label', '開啟 ' + displaySymbol(item.symbol) + ' 交易終端');
     const tag = activeMarket === 'tw'
       ? (item.kind === 'etf' ? '台股 ETF' : isTwSymbol(item.symbol) && getTwInstrument(item.symbol)?.exchange === 'TPEX' ? '上櫃' : '上市')
-      : (item.kind === 'etf' ? `ETF #${item.rank}` : `市值 #${item.rank}`);
+      : (item.kind === 'etf' ? (item.rank ? `ETF #${item.rank}` : '美股 ETF') : `市值 #${item.rank}`);
     row.innerHTML = emblemHtml(item)
       + `<span class="stock-label"><strong>${displaySymbol(item.symbol)}</strong><small>${tag} · ${item.name}</small></span>`
       + `<canvas class="spark" id="spark-${item.symbol}" aria-hidden="true"></canvas>`
@@ -814,7 +952,7 @@ function displayedQuote(account: Snapshot | undefined, symbol: SymbolId) {
         time: uq?.marketTime ?? (Date.parse(last.date) || Date.now()),
         marketDate: last.date,
         referenceOnly: true,
-        source: info?.kind === 'etf' ? (m === 'tw' ? 'TW ETF' : 'TOP 10 ETF') : 'SESSION CLOSE',
+        source: info?.kind === 'etf' ? (m === 'tw' ? 'TW ETF' : 'US ETF') : 'SESSION CLOSE',
       };
     }
     return undefined;
@@ -875,6 +1013,9 @@ function buildNpcStates(account: Snapshot | undefined, standings?: readonly Comp
     qingliu: getNpcReaction('qingliu', { ...ctx, variant: npcVariants.qingliu }),
     buffett: getNpcReaction('buffett', { ...ctx, variant: npcVariants.buffett }),
     doctor: getNpcReaction('doctor', { ...ctx, variant: npcVariants.doctor }),
+    zhezhe: getNpcReaction('zhezhe', { ...ctx, variant: npcVariants.zhezhe }),
+    boss: getNpcReaction('boss', { ...ctx, variant: npcVariants.boss }),
+    butler: getNpcReaction('butler', { ...ctx, variant: npcVariants.butler }),
   };
   if (standings) {
     for (const id of ['banini', 'qingliu', 'buffett'] as const) {
@@ -1081,12 +1222,23 @@ function renderComedyHud(account: Snapshot | undefined, standings?: readonly Com
       + (lastRaidEventText ? `<span>｜${lastRaidEventText}</span>` : '');
   }
 
-  // Immersive HUD updates
+  // Immersive HUD & Wallet updates
   get('hud-session-label').textContent = marketInfo();
   get('hud-equity').textContent = money(account?.equity);
   const hudPnl = get('hud-pnl');
   hudPnl.textContent = account ? signed(account.pnl) : '—';
   hudPnl.className = account?.pnl ? (account.pnl > 0 ? 'up' : 'down') : '';
+  syncWalletElements();
+
+  const curBike = room?.getBikeState() ?? bikeState;
+  const bikeHudEl = document.getElementById('bike-hud');
+  if (bikeHudEl) {
+    bikeHudEl.hidden = !(activeScene === 'taipei' && curBike.riding);
+  }
+  const bikeSpeedEl = document.getElementById('bike-speed');
+  if (bikeSpeedEl) {
+    bikeSpeedEl.textContent = `${curBike.speedKmh} km/h`;
+  }
 
   get('panic-overlay').hidden = now >= panicAlarmUntil;
 
@@ -1116,16 +1268,32 @@ function renderComedyHud(account: Snapshot | undefined, standings?: readonly Com
     enterBtn.title = '點擊返回 42F 台北信義交易室';
   }
 
-  // Toggle floor vs taipei street vs ER quick action strip
-  get('floor-strip').hidden = activeScene === 'taipei' || activeScene === 'er';
+  // Toggle floor vs taipei street vs ER vs mansion quick action strip
+  get('floor-strip').hidden = activeScene === 'taipei' || activeScene === 'er' || activeScene === 'mansion';
   get('taipei-strip').hidden = activeScene !== 'taipei';
   get('er-strip').hidden = activeScene !== 'er';
+  const mansionStrip = document.getElementById('mansion-strip');
+  if (mansionStrip) mansionStrip.hidden = activeScene !== 'mansion';
   get('btn-wpn-pistol').classList.toggle('armed-wpn', activeWeapon === 'pistol');
   get('btn-wpn-knife').classList.toggle('armed-wpn', activeWeapon === 'knife');
   get('btn-wpn-fire').hidden = activeWeapon === 'none' && !combat?.raidActive;
   get('btn-panic').classList.toggle('armed', stats.panicArmed);
   get('btn-scene').textContent = activeScene === 'floor' ? '🌬️ 43F天台' : '🏢 回 42F';
   get('btn-taipei').textContent = isHolidayOpen() ? '🏖️ 逛台北（已開放）' : '🏖️ 逛台北（休假）';
+  const ubikeBtn = document.getElementById('btn-ubike');
+  if (ubikeBtn) {
+    ubikeBtn.classList.toggle('riding', curBike.riding);
+    ubikeBtn.textContent = curBike.riding
+      ? '🚲 停好下車 (Q)'
+      : curBike.parked
+        ? '🚲 續騎 YouBike (免費)'
+        : `🚲 騎 YouBike ($${NIGHT_MARKET_PRICES.ubikeRent})`;
+  }
+  const ubikeBellBtn = document.getElementById('btn-ubike-bell');
+  if (ubikeBellBtn) {
+    ubikeBellBtn.hidden = !(activeScene === 'taipei' && curBike.riding);
+  }
+  syncMobileHud(curBike, activeWeapon, Boolean(combat?.raidActive));
 
   const board = standings ?? activeLeague().standings(account, liveMarks);
   const allNpcStates = buildNpcStates(account, board);
@@ -1213,12 +1381,25 @@ function render() {
   if (raidBreach) {
     triggerRetailRaid(`${raidBreach.name} 績效跌至 ${percent(raidBreach.returnPercent)}（跌破 ${RAID_TRIGGER_RETURN_PCT}% 門檻）`);
   }
-
-  const rank = getCareerRank(careerSave);
-  const badgeEl = document.getElementById('career-badge');
-  if (badgeEl) {
-    badgeEl.textContent = `Day ${careerSave.day} · Lv.${rank.level} · NT$${careerSave.walletTwd.toLocaleString()}`;
+  if (
+    !shiftLoanPrompted
+    && mode !== 'holiday'
+    && mode !== 'live'
+    && !dialog.open
+    && activeScene === 'floor'
+    && account
+    && !account.settled
+    && account.startingCash > 0
+  ) {
+    const retPct = (account.pnl / account.startingCash) * 100;
+    if (retPct <= -12) {
+      shiftLoanPrompted = true;
+      toast('📱 老王來電：「看你綠到發慌，要不要信貸緊急週轉一波翻身？」');
+      openPanel('loan');
+    }
   }
+
+  syncWalletElements();
 
   const activeDirector = mode === 'scenario' && scenarioRunner ? scenarioRunner.director : eventDirector;
   const banner = activeDirector.getBanner(now);
@@ -1428,6 +1609,9 @@ const headings: Record<Panel, [string, string]> = {
   news: ['BREAKING NEWS · LIVE','華西街財經台：哲哲震撼快訊'],
   pk: ['TRADER PK · SHIFT','華西街傳奇操盤 PK 戰績榜'],
   map: ['XINYI DISTRICT MAP · KEY M','信義區・華西街立體導覽地圖'],
+  loan: ['UNDERGROUND CREDIT · WANG','🦈 地下錢莊老王：緊急信貸週轉'],
+  statement: ['OFFICIAL STATEMENT MEME','📸 一鍵生成華西街對帳單梗圖'],
+  leaderboard: ['HUAXI GLOBAL RANKINGS','🌐 全球華西街英雄榜 & 大韭菜榜'],
 };
 
 function startScenario(scenarioId: ScenarioId, market: MarketMode = activeMarket) {
@@ -1445,6 +1629,9 @@ function startScenario(scenarioId: ScenarioId, market: MarketMode = activeMarket
   shiftShortProfits = false;
   shiftTacoSeen = 0;
   shiftMarginCalls = 0;
+  shiftZhezheBlessingUsed = false;
+  shiftBossBonusClaimed = false;
+  shiftLoanPrompted = false;
 
   const startCash = market === 'tw' ? 300_000 : 10_000;
   const eng = new TradingEngine(startCash, engineOptionsFor(market));
@@ -1506,7 +1693,7 @@ function renderMenu() {
 
   const rtUs = document.createElement('button');
   rtUs.type = 'button'; rtUs.className = 'menu-card';
-  rtUs.innerHTML = '<strong>🇺🇸 美股當下即時模式 (USD)</strong><small>市值前 3,000＋10 大 ETF，24/5 美東盤前／盤中／盤後／夜盤真實報價，跟巴菲特＆清流君即時 PK。</small>';
+  rtUs.innerHTML = '<strong>🇺🇸 美股當下即時模式 (USD)</strong><small>市值前 3,000＋16 檔 ETF，24/5 美東盤前／盤中／盤後／夜盤真實報價，跟巴菲特＆清流君即時 PK。</small>';
   rtUs.onclick = () => { switchMarket('us'); switchMode('auto'); };
 
   const pracTw = document.createElement('button');
@@ -1560,6 +1747,23 @@ function renderCareer() {
       'goal-banner',
     ),
   );
+
+  const nickRow = node('div', '', 'nick-row');
+  const nickLabel = document.createElement('label');
+  nickLabel.textContent = '🪪 操盤手稱號（英雄榜＆對帳單署名）：';
+  const nickInput = document.createElement('input');
+  nickInput.type = 'text';
+  nickInput.maxLength = 18;
+  nickInput.value = careerSave.playerName;
+  nickInput.placeholder = '輸入你的華西街稱號…';
+  const saveNickBtn = action('儲存稱號', () => {
+    const nextName = nickInput.value.trim().slice(0, 18) || '華西街操盤手';
+    careerSave = { ...careerSave, playerName: nextName };
+    saveCareer(careerSave);
+    toast(`✅ 操盤手稱號已更新為【${nextName}】`);
+  });
+  nickRow.append(nickLabel, nickInput, saveNickBtn);
+  content.append(nickRow);
 
   const tabs = node('div', '', 'chart-toggle');
   const tabDefs: ['shop' | 'achievements' | 'history', string][] = [
@@ -1931,6 +2135,14 @@ function travelFromMap(target: SceneId) {
     openPanel('outing');
     return;
   }
+  const req = getSceneUnlockRequirement(target);
+  if (req && !isSceneUnlocked(careerSave, target)) {
+    sfx.play('talk');
+    toast(`🔒 尚未解鎖此場景！請先於「生涯商店」購買《${req.name}》（NT$${req.costTwd.toLocaleString()}）。`);
+    careerTab = 'shop';
+    openPanel('career');
+    return;
+  }
   closePanel();
   sfx.play('talk');
   setScene(target);
@@ -1941,8 +2153,264 @@ function travelFromMap(target: SceneId) {
     er: '🚑 已抵達 1F 台北信義區急診室（爆倉外傷／腦震盪特別門診）！',
     yacht: '🛥️ 已登上大稻埕私人遊艇 VIP 甲板！',
     park: '📦 已抵達大安森林公園紙箱區（長椅 #4）！',
+    mansion: '🏯 歡迎屋主回家！您已抵達《信義區旋轉豪宅》超跑天空客廳！',
   };
   toast(arrivalNotes[target]);
+}
+
+function buildStatementData(account: Snapshot) {
+  const rank = getCareerRank(careerSave);
+  const standings = activeLeague().standings(account, liveMarks);
+  const playerRow = standings.find(r => r.id === 'player');
+  const buffettRow = standings.find(r => r.id === 'buffett');
+  const qingliuRow = standings.find(r => r.id === 'qingliu');
+  const returnPct = playerRow?.returnPercent ?? (account.startingCash > 0 ? (account.pnl / account.startingCash) * 100 : 0);
+  const roast = evaluateShiftRoast(account, stats);
+  const modeDesc = mode === 'scenario' && scenarioRunner
+    ? scenarioRunner.scenario.title
+    : mode === 'practice' ? '模擬練習盤' : '即時行情盤';
+  return {
+    playerName: careerSave.playerName || '華西街操盤手',
+    rankTitle: rank.title,
+    day: careerSave.day,
+    market: activeMarket,
+    modeLabel: modeDesc,
+    returnPct,
+    pnlDisplay: signed(account.pnl),
+    badge: roast.badge,
+    title: roast.title,
+    comment: roast.comment,
+    statsLine: roast.statsLine,
+    buffettGapPct: buffettRow ? returnPct - buffettRow.returnPercent : null,
+    qingliuGapPct: qingliuRow ? returnPct - qingliuRow.returnPercent : null,
+    hospitalVisitsCount: careerSave.hospitalVisitsCount ?? 0,
+    usedLoan: stats.usedLoan || account.loanCount > 0,
+  };
+}
+
+async function uploadCurrentScoreToLeaderboard(account: Snapshot, openAfter = false) {
+  const data = buildStatementData(account);
+  const pnlTwd = Math.round(activeMarket === 'us' ? account.pnl * 32 : account.pnl);
+  try {
+    const res = await fetch('/api/leaderboard', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        playerName: data.playerName,
+        rankTitle: data.rankTitle,
+        market: data.market,
+        modeLabel: data.modeLabel,
+        returnPct: data.returnPct,
+        pnlTwd,
+        totalNetProfitTwd: careerSave.totalNetProfitTwd,
+        hospitalVisitsCount: data.hospitalVisitsCount,
+        badge: data.badge,
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) {
+      toast(`❌ 上傳失敗：${json.reason || '伺服器忙碌中'}`);
+      return;
+    }
+    cachedLeaderboard = { heroes: json.heroes, leeks: json.leeks, hospital: json.hospital };
+    sfx.play('pop');
+    toast(`🌐 【${data.playerName}】戰績已同步至全球華西街英雄榜！`);
+    if (openAfter) openPanel('leaderboard');
+    else if (panel === 'leaderboard') renderLeaderboard(true);
+  } catch {
+    toast('❌ 無法連線至 /api/leaderboard，請確認伺服器狀態');
+  }
+}
+
+function renderLoan() {
+  content.replaceChildren();
+  const isTw = activeMarket === 'tw';
+  const principal = isTw ? 300_000 : 10_000;
+  const interest = Math.round(principal * 0.08);
+  const repay = principal + interest;
+  const curLabel = (n: number) => isTw ? `NT$${n.toLocaleString()}` : `US$${n.toLocaleString()}`;
+  const account = current();
+
+  const box = node('div', '', 'loan-box');
+  box.append(
+    node('h3', '🦈 地下錢莊老王：『少年仔，我知道你還想凹單！』'),
+    node('p', `老王可立即匯入本金 ${curLabel(principal)} 進入你的可用現金，讓你繼續攤平或重押翻身！`),
+    node('p', `⚠️ 借款條件：立即計入 8% 高利貸利息（${curLabel(interest)}），本輪須連本帶利還足 ${curLabel(repay)} 才算回本。若收班結算仍是負報酬，將觸發【🧋 信義手搖飲店打工還債生】特別結局！`),
+  );
+  if (account && account.loanCount > 0) {
+    box.append(node('p', `📋 本輪已借款 ${account.loanCount} 次，待還總額：${curLabel(account.loanPrincipal)}`));
+  }
+  content.append(box);
+
+  const buttons = node('div', '', 'dialog-actions');
+  buttons.append(
+    action('先不借，靠自己凹回來', closePanel),
+    action(`🤝 簽下本票！借 ${curLabel(principal)} (+8%利息)`, () => {
+      if (mode === 'live' && activeMarket === 'us') {
+        toast('⚠️ Massive 授權專線僅供真實行情測驗，請切回即時或模擬盤使用信貸週轉！');
+        return;
+      }
+      const res = activeEngine().borrowLoan(principal, 0.08);
+      if (!res.ok) {
+        toast(res.reason || '借款失敗');
+        return;
+      }
+      stats.usedLoan = true;
+      sfx.play('coin');
+      spawnFx(`🦈 老王匯入 ${curLabel(principal)}！`);
+      toast(`🦈 老王已撥款 ${curLabel(principal)}（含 8% 利息共需還 ${curLabel(repay)}）！祝你翻身上岸！`);
+      closePanel();
+      render();
+    }, true),
+  );
+  content.append(buttons);
+}
+
+function renderStatement() {
+  content.replaceChildren();
+  const account = current();
+  if (!account) {
+    content.append(node('p', '目前沒有帳戶結算資料，請先進入交易室操作一筆再生成對帳單。', 'empty'));
+    return;
+  }
+  const wrap = node('div', '', 'statement-wrap');
+  const nickRow = node('div', '', 'nick-row');
+  const nickLabel = document.createElement('label');
+  nickLabel.textContent = '🪪 署名暱稱：';
+  const nickInput = document.createElement('input');
+  nickInput.type = 'text';
+  nickInput.maxLength = 18;
+  nickInput.value = careerSave.playerName;
+
+  const previewHost = node('div', '', '');
+  let currentCanvas = renderStatementCard(buildStatementData(account));
+  currentCanvas.className = 'statement-canvas';
+  previewHost.replaceChildren(currentCanvas);
+
+  const redrawBtn = action('套用暱稱重繪', () => {
+    const nextName = nickInput.value.trim().slice(0, 18) || '華西街操盤手';
+    careerSave = { ...careerSave, playerName: nextName };
+    saveCareer(careerSave);
+    currentCanvas = renderStatementCard(buildStatementData(account));
+    currentCanvas.className = 'statement-canvas';
+    previewHost.replaceChildren(currentCanvas);
+    toast(`✅ 已重繪【${nextName}】的專屬對帳單梗圖！`);
+  });
+  nickRow.append(nickLabel, nickInput, redrawBtn);
+  wrap.append(nickRow, previewHost);
+
+  const actions = node('div', '', 'dialog-actions');
+  actions.append(
+    action('⬇️ 下載 PNG 梗圖', () => {
+      downloadCanvasPng(currentCanvas, `huaxi-statement-day${careerSave.day}.png`);
+      toast('🖼️ 已下載華西街官方結算對帳單 PNG！');
+    }, true),
+    action('📋 複製圖片', async () => {
+      try {
+        const ok = await copyCanvasToClipboard(currentCanvas);
+        toast(ok ? '📋 已複製對帳單圖片到剪貼簿，快貼給戰友笑一波！' : '⚠️ 瀏覽器不支援直接複製圖片，請改用「下載 PNG」按鈕。');
+      } catch {
+        toast('⚠️ 複製圖片失敗，請改用「下載 PNG」按鈕。');
+      }
+    }),
+    action('🌐 上傳到全球英雄榜', () => { void uploadCurrentScoreToLeaderboard(account, true); }),
+    action('返回', () => openPanel(account.settled ? 'summary' : 'book')),
+  );
+  wrap.append(actions);
+  content.append(wrap);
+}
+
+function renderLeaderboard(skipFetch = false) {
+  content.replaceChildren();
+  const wrap = node('div', '', 'world-map-wrap');
+  const nickRow = node('div', '', 'nick-row');
+  const nickLabel = document.createElement('label');
+  nickLabel.textContent = '🪪 我的上榜暱稱：';
+  const nickInput = document.createElement('input');
+  nickInput.type = 'text';
+  nickInput.maxLength = 18;
+  nickInput.value = careerSave.playerName;
+  const uploadBtn = action('🚀 上傳目前戰績上榜', () => {
+    const nextName = nickInput.value.trim().slice(0, 18) || '華西街操盤手';
+    careerSave = { ...careerSave, playerName: nextName };
+    saveCareer(careerSave);
+    const acc = current();
+    if (!acc) { toast('尚無可上傳的帳戶資料'); return; }
+    void uploadCurrentScoreToLeaderboard(acc, false);
+  }, true);
+  nickRow.append(nickLabel, nickInput, uploadBtn);
+  wrap.append(nickRow);
+
+  const tabs = node('div', '', 'chart-toggle');
+  const tabDefs: ['heroes' | 'leeks' | 'hospital', string][] = [
+    ['heroes', '🏆 總財富英雄榜'],
+    ['leeks', '🥬 單日最慘大韭菜'],
+    ['hospital', '🚑 急診室常客榜'],
+  ];
+  for (const [id, label] of tabDefs) {
+    const b = action(label, () => { leaderboardTab = id; renderLeaderboard(true); });
+    b.classList.toggle('chosen', leaderboardTab === id);
+    tabs.append(b);
+  }
+  wrap.append(tabs);
+
+  const list = node('div', '', 'lb-list');
+  if (!cachedLeaderboard && !skipFetch && !leaderboardLoading) {
+    leaderboardLoading = true;
+    list.append(node('p', '正在同步全球華西街戰況榜單…', 'empty'));
+    fetch('/api/leaderboard')
+      .then(r => r.json())
+      .then(json => {
+        cachedLeaderboard = {
+          heroes: Array.isArray(json.heroes) ? json.heroes : [],
+          leeks: Array.isArray(json.leeks) ? json.leeks : [],
+          hospital: Array.isArray(json.hospital) ? json.hospital : [],
+        };
+      })
+      .catch(() => { cachedLeaderboard = { heroes: [], leeks: [], hospital: [] }; })
+      .finally(() => {
+        leaderboardLoading = false;
+        if (panel === 'leaderboard') renderLeaderboard(true);
+      });
+  } else {
+    const rows = cachedLeaderboard?.[leaderboardTab] ?? [];
+    if (!rows.length) {
+      list.append(node('p', '目前榜單尚無紀錄，快點擊上方「上傳目前戰績」搶下第一名！', 'empty'));
+    } else {
+      rows.forEach((row, idx) => {
+        const el = node('div', '', `lb-row${row.playerName === careerSave.playerName ? ' is-me' : ''}`);
+        const left = node('div', '', 'lb-left');
+        left.append(
+          node('strong', `#${idx + 1} ${row.playerName} · ${row.badge}`),
+          node('small', `${row.rankTitle} · ${row.market === 'tw' ? '🇹🇼台股' : '🇺🇸美股'} ${row.modeLabel} · 🚑急診 ${row.hospitalVisitsCount} 次`),
+        );
+        const right = node('div', '', 'lb-right');
+        const mainVal = leaderboardTab === 'heroes'
+          ? `NT$${row.totalNetProfitTwd.toLocaleString()}`
+          : leaderboardTab === 'hospital'
+            ? `🚑 ${row.hospitalVisitsCount} 次`
+            : `${row.returnPct >= 0 ? '+' : ''}${row.returnPct.toFixed(2)}%`;
+        const cls = leaderboardTab === 'heroes'
+          ? (row.totalNetProfitTwd >= 0 ? 'up' : 'down')
+          : (row.returnPct >= 0 ? 'up' : 'down');
+        right.append(
+          node('strong', mainVal, cls),
+          node('small', `單輪 ${row.returnPct >= 0 ? '+' : ''}${row.returnPct.toFixed(2)}% (NT$${row.pnlTwd.toLocaleString()})`),
+        );
+        el.append(left, right);
+        list.append(el);
+      });
+    }
+  }
+  wrap.append(list);
+
+  const actions = node('div', '', 'dialog-actions');
+  actions.append(
+    action('🔄 重新整理榜單', () => { cachedLeaderboard = null; renderLeaderboard(false); }),
+    action('關閉', closePanel, true),
+  );
+  wrap.append(actions);
+  content.append(wrap);
 }
 
 function renderMap() {
@@ -1956,10 +2424,14 @@ function renderMap() {
     node('span', `按 M 隨時開關地圖 ｜ 急診送醫紀錄：${careerSave.hospitalVisitsCount ?? 0} 次`),
   );
 
+  const yachtUnlocked = isSceneUnlocked(careerSave, 'yacht');
+  const mansionUnlocked = isSceneUnlocked(careerSave, 'mansion');
+
   const makePill = (sceneId: SceneId, title: string, sub: string) => {
+    const unlocked = isSceneUnlocked(careerSave, sceneId);
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = `map-pill${activeScene === sceneId ? ' is-current' : ''}`;
+    b.className = `map-pill${activeScene === sceneId ? ' is-current' : ''}${unlocked ? '' : ' is-locked'}`;
     b.append(node('span', title), node('small', activeScene === sceneId ? '📍 目前位置' : sub));
     b.onclick = () => travelFromMap(sceneId);
     return b;
@@ -1968,8 +2440,9 @@ function renderMap() {
   const schematic = node('div', '', 'map-schematic');
   const leftCol = node('div', '', 'map-col');
   leftCol.append(
+    makePill('mansion', '🏯 信義區旋轉豪宅', mansionUnlocked ? '🔑 已置產莊園主' : '🔒 NT$25萬解鎖'),
     node('div', '── 淡水河碼頭 ──', 'map-connector'),
-    makePill('yacht', '🛥️ 大稻埕遊艇', 'VIP 慶功'),
+    makePill('yacht', '🛥️ 大稻埕遊艇', yachtUnlocked ? '🔑 VIP 已解鎖' : '🔒 NT$12萬解鎖'),
   );
 
   const centerCol = node('div', '', 'map-col');
@@ -2024,15 +2497,26 @@ function renderMap() {
       id: 'taipei',
       title: '🏮 台北信義街頭夜市',
       floorTag: '信義商圈 1F',
-      desc: '休市放假開放外出！可買全糖珍奶加速、吃脆皮大雞排、玩夾娃娃機與按機車喇叭。',
-      npcs: 'NPC：逛街阿哲・收租林阿姨',
+      desc: '休市放假開放外出！46 公尺雙排小吃遊戲攤位、滿滿逛街遊客、全家哭哭吉伊卡哇，還可租借 YouBike 2.0 騎車賞 101 夜景！',
+      npcs: 'NPC：夜市遊客群・攤販老闆・逛街阿哲・收租林阿姨・吉伊卡哇',
     },
     {
       id: 'yacht',
       title: '🛥️ 大稻埕私人遊艇',
-      floorTag: '大稻埕碼頭 VIP',
-      desc: '單輪大賺慶功勝地！在淡水河甲板開香檳噴發，享受風控主管親自彎腰遞毛巾。',
+      floorTag: yachtUnlocked ? '🔑 VIP 已解鎖' : '🔒 需解鎖 (NT$120,000)',
+      desc: yachtUnlocked
+        ? '已取得大稻埕私人遊艇會籍！在淡水河甲板開香檳噴發，享受風控主管親自彎腰遞毛巾。'
+        : '高階玩家專屬淡水河 VIP 甲板！須先於「🏪 生涯商店」購買《大稻埕私人遊艇會籍》後方可登船。',
       npcs: 'NPC：狗腿模式 Kevin',
+    },
+    {
+      id: 'mansion',
+      title: '🏯 信義區旋轉豪宅',
+      floorTag: mansionUnlocked ? '🔑 已置產莊園主' : '🔒 需解鎖 (NT$250,000)',
+      desc: mansionUnlocked
+        ? '陶朱隱園概念旋轉天空客廳！內設超跑專屬電梯與 360° 旋轉展台、Dom Pérignon 香檳吧與私人管家。'
+        : '頂級傳奇大鱷專屬私人空中豪宅！須先於「🏪 生涯商店」購買《信義區旋轉豪宅權狀》後方可進入。',
+      npcs: 'NPC：私人管家 Sebastian（可搭超跑電梯回 42F）',
     },
     {
       id: 'park',
@@ -2046,18 +2530,19 @@ function renderMap() {
   const grid = node('div', '', 'map-grid');
   for (const z of zones) {
     const isHere = activeScene === z.id;
+    const isUnlocked = isSceneUnlocked(careerSave, z.id);
     const card = document.createElement('button');
     card.type = 'button';
-    card.className = `map-node${isHere ? ' is-current' : ''}${z.id === 'er' ? ' is-er' : ''}`;
+    card.className = `map-node${isHere ? ' is-current' : ''}${!isUnlocked ? ' is-locked' : ''}${z.id === 'er' ? ' is-er' : ''}${z.id === 'mansion' ? ' is-mansion' : ''}`;
     const top = node('div', '', 'map-node-top');
     top.append(
       node('strong', z.title),
-      node('span', isHere ? '📍 目前位置' : z.floorTag, `map-tag${isHere ? ' here' : z.id === 'er' ? ' er' : ''}`),
+      node('span', isHere ? '📍 目前位置' : z.floorTag, `map-tag${isHere ? ' here' : !isUnlocked ? ' locked' : z.id === 'er' ? ' er' : z.id === 'mansion' ? ' gold' : ''}`),
     );
     const foot = node('div', '', 'map-node-foot');
     foot.append(
       node('span', z.npcs),
-      node('span', isHere ? '✔ 已在此處' : '點擊前往 →'),
+      node('span', isHere ? '✔ 已在此處' : !isUnlocked ? '🔒 前往商店解鎖 →' : '點擊前往 →'),
     );
     card.append(top, node('p', z.desc), foot);
     card.onclick = () => travelFromMap(z.id);
@@ -2073,6 +2558,7 @@ function renderMap() {
 
 function openPanel(next: Panel) {
   cancelPhoneDraw();
+  mobileJoystick?.reset();
   room?.setEnabled(false);
   if (document.pointerLockElement) document.exitPointerLock();
   panel = next; content.replaceChildren();
@@ -2092,6 +2578,9 @@ function openPanel(next: Panel) {
   if (next === 'wall') renderWall();
   if (next === 'news') renderNews();
   if (next === 'pk') renderPkLeaderboard();
+  if (next === 'loan') renderLoan();
+  if (next === 'statement') renderStatement();
+  if (next === 'leaderboard') renderLeaderboard();
   if (next === 'outing') {
     const sess = activeSession();
     content.append(
@@ -2118,7 +2607,7 @@ function openPanel(next: Panel) {
     },true)); content.append(buttons);
   }
   if (next === 'help') {
-    content.innerHTML = `<ol class="guide-list"><li>點擊畫面進入第一人稱視角。WASD 移動、滑鼠轉頭、按 <strong>P</strong> 掏出手機原地下單、按 <strong>M</strong> 開啟「信義區立體導覽地圖」、按 F 全螢幕、按 Tab 開關帳本、按 Shift 查看 PK 戰績榜。</li><li>支援「🇺🇸 美股 USD（市值前 3,000＋ETF前10）」與「🇹🇼 台股 TWD（上市／上櫃／台股ETF，紅漲綠跌）」雙市場切換！</li><li>若場上任一位操盤手單輪績效跌至 ${RAID_TRIGGER_RETURN_PCT}%，憤怒散戶將衝進交易室！按 1 裝備手槍、按 2 拿西瓜刀反擊；若護盾 HP 被打到歸零，將被抬進「🚑 信義區急診室」、強制市價平倉並扣除 NT$30,000 醫藥維修費！</li><li>休市放假時後方電梯解鎖，可下樓逛台北夜市喝珍奶、吃雞排、玩夾娃娃機！</li></ol>`;
+    content.innerHTML = `<ol class="guide-list"><li>點擊畫面進入第一人稱視角。WASD 移動、滑鼠轉頭、按 <strong>P</strong> 掏出手機原地下單、按 <strong>M</strong> 開啟「信義區立體導覽地圖」、按 F 全螢幕、按 Tab 開關帳本、按 Shift 查看 PK 戰績榜。</li><li>支援「🇺🇸 美股 USD（市值前 3,000＋16 檔 ETF）」與「🇹🇼 台股 TWD（上市／上櫃／台股ETF，紅漲綠跌）」雙市場切換！</li><li>若場上任一位操盤手單輪績效跌至 ${RAID_TRIGGER_RETURN_PCT}%，憤怒散戶將衝進交易室！按 1 裝備手槍、按 2 拿西瓜刀反擊；若護盾 HP 被打到歸零，將被抬進「🚑 信義區急診室」、強制市價平倉並扣除 NT$30,000 醫藥維修費！</li><li>休市放假時後方電梯解鎖，可下樓逛台北夜市喝珍奶、吃雞排、玩夾娃娃機！</li></ol>`;
   }
   if (next === 'mode') { showModes(); void refreshStatus(); }
 }
@@ -2369,34 +2858,140 @@ function handleInteract(id: InteractId) {
       toast('🏙️ 台北 101 方向傳來回音：「不——可——能——（明天記得設停損）」');
       return;
     case 'boba':
+      if (!chargeNightMarket(NIGHT_MARKET_PRICES.boba, '全糖珍奶大冰奶')) return;
       stats.bobaDrinks += 1;
       caffeineStacks += 1;
       stats.caffeineUntil = Date.now() + 25_000;
       sfx.play('coffee');
-      spawnFx('🧋 全糖珍奶大冰奶！移速爆衝');
-      toast('🧋 喝完台灣全糖珍奶大冰奶，心情與雙腳同時起飛！');
+      spawnFx(`🧋 全糖珍奶 (-NT$${NIGHT_MARKET_PRICES.boba}) · 移速爆衝！`);
+      toast(`🧋 付現 NT$${NIGHT_MARKET_PRICES.boba} 買全糖珍奶大冰奶！喝完雙腳與心情同時起飛！`);
       render();
       return;
     case 'chicken':
+      if (!chargeNightMarket(NIGHT_MARKET_PRICES.chicken, '比臉大脆皮雞排')) return;
+      room?.healPlayer(15);
       sfx.play('coffee');
-      spawnFx('🐔 比臉大脆皮雞排（要切小辣）');
-      toast('🐔 香氣撲鼻！老闆：「帥哥切不切？不要辣齁！美股休市吃雞排最爽啦！」');
+      spawnFx(`🐔 脆皮雞排 (-NT$${NIGHT_MARKET_PRICES.chicken}) · HP +15`);
+      toast(`🐔 付現 NT$${NIGHT_MARKET_PRICES.chicken}！老闆：「帥哥切不切？小辣齁！熱騰騰比臉大雞排拿好！」`);
+      render();
       return;
+    case 'stinky-tofu':
+      if (!chargeNightMarket(NIGHT_MARKET_PRICES.stinkyTofu, '深坑脆皮臭豆腐')) return;
+      stats.woodfishHits += 1;
+      room?.healPlayer(20);
+      spawnFx(`🧄 臭豆腐 (-NT$${NIGHT_MARKET_PRICES.stinkyTofu}) · HP +20`);
+      toast(`🧄 付現 NT$${NIGHT_MARKET_PRICES.stinkyTofu} 大啖深坑脆皮臭豆腐！外酥內嫩泡菜塞滿，功德 +1、HP +20！`);
+      render();
+      return;
+    case 'oyster-omelet':
+      if (!chargeNightMarket(NIGHT_MARKET_PRICES.oysterOmelet, '古早味蚵仔煎')) return;
+      room?.healPlayer(20);
+      spawnFx(`🦪 蚵仔煎 (-NT$${NIGHT_MARKET_PRICES.oysterOmelet}) · HP +20`);
+      toast(`🦪 付現 NT$${NIGHT_MARKET_PRICES.oysterOmelet}！滿滿東石鮮蚵淋上甜辣醬，鐵板滋滋作響太治癒啦！`);
+      render();
+      return;
+    case 'pepper-bun':
+      if (!chargeNightMarket(NIGHT_MARKET_PRICES.pepperBun, '饒河窯烤胡椒餅')) return;
+      caffeineStacks += 1;
+      stats.caffeineUntil = Date.now() + 20_000;
+      spawnFx(`🔥 窯烤胡椒餅 (-NT$${NIGHT_MARKET_PRICES.pepperBun}) · 移速提升`);
+      toast(`🔥 付現 NT$${NIGHT_MARKET_PRICES.pepperBun} 咬下剛出窯的爆汁胡椒餅，小心燙口！體力與移速上升！`);
+      render();
+      return;
+    case 'bubble-waffle':
+      if (!chargeNightMarket(NIGHT_MARKET_PRICES.bubbleWaffle, '脆皮爆漿雞蛋糕')) return;
+      stats.woodfishHits += 1;
+      spawnFx(`🧇 爆漿雞蛋糕 (-NT$${NIGHT_MARKET_PRICES.bubbleWaffle}) · 功德 +1`);
+      toast(`🧇 付現 NT$${NIGHT_MARKET_PRICES.bubbleWaffle} 買了熱呼呼起司卡士達雞蛋糕，甜甜心情功德 +1！`);
+      render();
+      return;
+    case 'ring-toss': {
+      if (!chargeNightMarket(NIGHT_MARKET_PRICES.ringToss, '夜市套圈圈')) return;
+      const result = drawNightMarketGame('ring-toss');
+      stats.woodfishHits += result.meritBonus;
+      if (result.rewardTwd > 0) {
+        creditWallet(result.rewardTwd);
+        sfx.play('bell');
+      }
+      spawnFx(result.rewardTwd > 0 ? `${result.title} (+NT$${result.rewardTwd})` : result.title);
+      toast(`🎯 花費 NT$${NIGHT_MARKET_PRICES.ringToss} 挑戰套圈圈 → ${result.title} ${result.message}`);
+      render();
+      return;
+    }
+    case 'balloon-darts': {
+      if (!chargeNightMarket(NIGHT_MARKET_PRICES.balloonDarts, '夜市射氣球')) return;
+      const result = drawNightMarketGame('balloon-darts');
+      stats.woodfishHits += result.meritBonus;
+      if (result.rewardTwd > 0) {
+        creditWallet(result.rewardTwd);
+        sfx.play('bell');
+      }
+      spawnFx(result.rewardTwd > 0 ? `${result.title} (+NT$${result.rewardTwd})` : result.title);
+      toast(`🎈 花費 NT$${NIGHT_MARKET_PRICES.balloonDarts} 射氣球 → ${result.title} ${result.message}`);
+      render();
+      return;
+    }
     case 'claw': {
+      if (!chargeNightMarket(NIGHT_MARKET_PRICES.claw, '10元保夾娃娃機')) return;
       stats.clawPlays += 1;
       sfx.play('coin');
       room?.triggerPropAnim('claw');
       const prize = drawClawPrize();
-      spawnFx(prize.title);
-      toast(`${prize.title} ${prize.message}`);
+      if (prize.kind === 'bull') creditWallet(80);
+      spawnFx(prize.kind === 'bull' ? `${prize.title} (+NT$80)` : `${prize.title} (-NT$${NIGHT_MARKET_PRICES.claw})`);
+      toast(`🕹️ 投幣 NT$${NIGHT_MARKET_PRICES.claw} → ${prize.title} ${prize.message}${prize.kind === 'bull' ? '（額外變現獎金 +NT$80！）' : ''}`);
       render();
       return;
     }
     case 'scooter':
       sfx.play('shout');
       spawnFx('🛵 叭叭！借過買永和豆漿！');
-      toast('🛵 你按了一聲台灣機車喇叭，還順手借了台 YouBike 準備去吃宵夜！');
+      toast('🛵 你按了一聲台灣機車喇叭！旁邊 YouBike 站也可以租車逛整條夜市喔！');
       return;
+    case 'ubike-dock': {
+      const curBike = room?.getBikeState() ?? bikeState;
+      if (curBike.riding) {
+        room?.dismountBike(true);
+        sfx.play('bell');
+        spawnFx('🚲 已歸還 YouBike 2.0 至站點');
+        toast('🚲 嗶一聲！已把 YouBike 2.0 順利推入停車柱歸還！');
+        render();
+      } else {
+        toggleOrRentYouBike();
+      }
+      return;
+    }
+    case 'ubike-parked':
+      room?.mountBike();
+      sfx.play('bike-bell');
+      spawnFx('🚲 騎上路邊 YouBike 2.0！');
+      toast('🚲 重新騎上路邊停好的 YouBike 2.0！W 加速、A/D 轉向、Space 車鈴、Q 下車！');
+      render();
+      return;
+    case 'tourist-chat': {
+      const line = NIGHT_MARKET_TOURIST_LINES[Math.floor(Math.random() * NIGHT_MARKET_TOURIST_LINES.length)]!;
+      sfx.play('talk');
+      setWhisper(line, 7000);
+      toast(line);
+      return;
+    }
+    case 'familymart': {
+      if (!chargeNightMarket(NIGHT_MARKET_PRICES.familymart, '全家友善食光 7 折')) return;
+      room?.triggerPropAnim('chiikawa');
+      room?.healPlayer(15);
+      sfx.play('bell');
+      spawnFx(`🏪 全家友善食光 (-NT$${NIGHT_MARKET_PRICES.familymart}) · HP +15`);
+      const lines = [
+        '😭 吉伊卡哇抱緊友善食光貼紙哭哭：「嗚嗚…套牢賠光只能蹲全家等 17:00 搶 7 折飯糰了…」',
+        '🏪 全家店員：「歡迎光臨！這顆貼 7 折的麻婆豆腐飯糰（NT$55）和這隻穿囚服的小可愛都剩最後一個喔！」',
+        '🍙 你付了 NT$55 跟哭哭吉伊卡哇各搶了一個 7 折友善食光便當，HP +15，省下的錢明天繼續攤平！',
+        '😭 吉伊卡哇邊流淚邊遞給你茶葉蛋：「效期前 7 小時享 7 折…比我的未實現損益還甜…」',
+      ];
+      const idx = Math.floor(Math.random() * lines.length);
+      toast(lines[idx]);
+      render();
+      return;
+    }
     case 'champagne':
       sfx.play('pop');
       room?.triggerPropAnim('champagne');
@@ -2436,7 +3031,8 @@ function handleInteract(id: InteractId) {
     case 'npc-banini':
     case 'npc-qingliu':
     case 'npc-buffett':
-    case 'npc-doctor': {
+    case 'npc-doctor':
+    case 'npc-butler': {
       const npcId = id.slice(4) as NpcId;
       npcVariants[npcId] += 1;
       const npc = buildNpcStates(current(), activeLeague().standings(current(), liveMarks))[npcId];
@@ -2446,6 +3042,68 @@ function handleInteract(id: InteractId) {
       render();
       return;
     }
+    case 'npc-zhezhe': {
+      npcVariants.zhezhe += 1;
+      const account = current();
+      const etfFaithSymbols = ['0050.TW', 'VOO', 'VT'] as const;
+      const holdsFaith = Boolean(account && etfFaithSymbols.some(s => (account.positions[s] ?? 0) > 0));
+      if (holdsFaith && !shiftZhezheBlessingUsed) {
+        shiftZhezheBlessingUsed = true;
+        stats.woodfishHits += 5;
+        const hp = room?.healPlayer(100) ?? 100;
+        sfx.play('bell');
+        spawnFx(`📺 哲哲信仰加持！功德 +5 · HP ${hp}/100`);
+        const msg = '有買 0050 / VOO / VT 才是真正的自己人！哲哲親授信仰充值：木魚功德 +5、護盾直接回滿 100！';
+        setWhisper(`全台灣最強分析師 哲哲：${msg}`, 8000);
+        toast(`📺 哲哲：「${msg}」`);
+      } else {
+        const npc = buildNpcStates(account, activeLeague().standings(account, liveMarks)).zhezhe;
+        sfx.play('talk');
+        setWhisper(`${npc.name}：${npc.line}`, 8000);
+        toast(`${npc.name}：「${npc.line}」`);
+      }
+      render();
+      return;
+    }
+    case 'npc-boss': {
+      npcVariants.boss += 1;
+      const account = current();
+      const standings = activeLeague().standings(account, liveMarks);
+      const playerRow = standings.find(r => r.id === 'player');
+      const returnPct = playerRow?.returnPercent ?? (account && account.startingCash > 0 ? (account.pnl / account.startingCash) * 100 : 0);
+      if (account && returnPct <= -10) {
+        sfx.play('panic');
+        setScene('park');
+        toast('⛳ 董事長 Jenson：「績效跌破 -10% 還敢闖魚缸室？直接滾去大安森林公園冷靜！」');
+        return;
+      }
+      if (account && playerRow?.rank === 1 && account.pnl > 0 && !shiftBossBonusClaimed) {
+        shiftBossBonusClaimed = true;
+        careerSave = { ...careerSave, walletTwd: careerSave.walletTwd + 15_000 };
+        saveCareer(careerSave);
+        sfx.play('pop');
+        spawnFx('⛳ 董事長頒發分紅 +NT$15,000！');
+        toast('⛳ 董事長 Jenson：「PK 暫居第一名氣勢如虹！現領 NT$15,000 分紅直接進你的戰利品錢包！」');
+        render();
+        return;
+      }
+      const npc = buildNpcStates(account, standings).boss;
+      sfx.play('talk');
+      setWhisper(`${npc.name}：${npc.line}`, 8000);
+      toast(`${npc.name}：「${npc.line}」`);
+      render();
+      return;
+    }
+    case 'mansion-wine':
+      sfx.play('pop');
+      spawnFx('🥂 豪宅 Dom Pérignon 開瓶慶祝！');
+      toast('🥂 Dom Pérignon 氣泡升空！從信義旋轉陽台俯瞰 101 夜景太愜意了！');
+      return;
+    case 'mansion-car':
+      sfx.play('talk');
+      spawnFx('🏎️ 義大利紅色超跑 360° 旋轉展示中');
+      toast('🏎️ V12 超跑剛搭專用電梯停進旋轉客廳中央，全信義區最浮誇的炫富夜景！');
+      return;
   }
 }
 
@@ -2491,7 +3149,7 @@ function renderTerminalSearchResults() {
 function setupTerminal() {
   const searchPlaceholder = activeMarket === 'tw'
     ? '搜尋台股上市／上櫃／ETF（如 2330, 0050, 00713, 台積電）…'
-    : '搜尋 3,000 檔美股或 10 大 ETF（如 AXP, BAC, VTI, MSTR）…';
+    : '搜尋 3,000 檔美股或 16 檔 ETF（如 AXP, BAC, VTI, MSTR）…';
   content.innerHTML = `<div class="symbols" id="symbols"></div><div class="terminal-picker"><input type="search" id="term-search" placeholder="${searchPlaceholder}" autocomplete="off"></div><div class="terminal-results" id="term-results"></div><div class="instrument"><div><small id="instrument-name"></small><strong id="instrument-price"></strong></div><span id="instrument-meta"></span></div><div class="chart-bar"><div class="chart-toggle" id="chart-toggle"><button type="button" data-chart="candles">🕯️ K線+MA5</button><button type="button" data-chart="line">📈 折線圖</button></div><div class="chart-toggle" id="lev-toggle"><button type="button" data-lev="1">1x現股</button><button type="button" data-lev="2">2x融資</button><button type="button" data-lev="5">5x槓桿</button></div></div><canvas class="chart" id="chart" aria-label="本輪成交價走勢"></canvas><form id="order-form"><div class="sides" id="sides"></div><div class="chart-bar"><div class="order-type-row" id="order-type-row"><button type="button" data-otype="market">市價單</button><button type="button" data-otype="limit">限價單</button><button type="button" data-otype="stop">停損單</button></div></div><div class="unit-toggle" id="tw-unit-toggle" hidden><button type="button" data-unit="lot">整張 (1,000股)</button><button type="button" data-unit="odd">零股 (1股)</button></div><div class="order-grid"><label for="quantity"><span id="qty-label">委託股數</span><input type="number" id="quantity" min="1" step="1" value="1" required inputmode="numeric"></label><label for="limit-price" id="limit-wrap" hidden><span>委託觸發價</span><input type="number" id="limit-price" min="0.01" step="0.01" inputmode="decimal"></label><button type="submit" class="primary" id="submit-order"></button></div></form><div class="pending-orders" id="pending-orders" hidden></div><div class="dialog-actions" id="closed-practice-wrap" hidden></div><p class="account-mini" id="account-mini"></p><p class="order-info" id="order-info" role="status"></p><div class="terminal-gags" id="terminal-gags"></div>`;
   const termSearch = get<HTMLInputElement>('term-search');
   termSearch.value = termQuery;
@@ -2661,7 +3319,7 @@ function renderTerminal() {
   const rankTag = info
     ? (activeMarket === 'tw'
         ? (info.kind === 'etf' ? ' [台股 ETF]' : isTwSymbol(stock) && getTwInstrument(stock)?.exchange === 'TPEX' ? ' [上櫃]' : ' [上市]')
-        : (info.kind === 'etf' ? ` [ETF #${info.rank}]` : ` [市值 #${info.rank}]`))
+        : (info.kind === 'etf' ? (info.rank ? ` [ETF #${info.rank}]` : ' [美股 ETF]') : ` [市值 #${info.rank}]`))
     : '';
   get('instrument-name').textContent = displaySymbol(stock) + ' / ' + companyName(stock) + rankTag;
   get('instrument-price').textContent = money(quote?.price);
@@ -2760,6 +3418,7 @@ function finalizeShiftIfNeeded(account: Snapshot) {
     marginCallsInShift: shiftMarginCalls,
     scenarioCompleted: Boolean(mode === 'scenario' && scenarioRunner?.finished),
     knockedOutInShift: Boolean(stats.knockedOut),
+    usedLoanInShift: Boolean(stats.usedLoan || account.loanCount > 0),
   });
   careerSave = outcome.save;
   lastSettlementOutcome = outcome;
@@ -2776,12 +3435,14 @@ function renderBook() {
     const roast = evaluateShiftRoast(account, stats);
     if (!summarySceneApplied) {
       summarySceneApplied = true;
-      if (roast.recommendedScene !== activeScene) {
-        activeScene = roast.recommendedScene;
-        room?.setScene(activeScene);
-        renderComedyHud(account);
+      if (isSceneUnlocked(careerSave, roast.recommendedScene)) {
+        if (roast.recommendedScene !== activeScene) {
+          activeScene = roast.recommendedScene;
+          room?.setScene(activeScene);
+          renderComedyHud(account);
+        }
+        if (roast.recommendedScene === 'yacht') sfx.play('pop');
       }
-      if (roast.recommendedScene === 'yacht') sfx.play('pop');
     }
     const card = node('div', '', 'roast-card');
     card.append(
@@ -2791,6 +3452,17 @@ function renderBook() {
       node('p', roast.statsLine, 'roast-stats'),
     );
     content.append(card);
+
+    const recReq = getSceneUnlockRequirement(roast.recommendedScene);
+    if (recReq && !isSceneUnlocked(careerSave, roast.recommendedScene)) {
+      content.append(
+        node(
+          'div',
+          `🔒 本輪表現達成《${recReq.icon} ${recReq.name}》專屬慶功場景資格！前往「🏪 生涯商店」購買解鎖（NT$${recReq.costTwd.toLocaleString()}）即可進入慶功。`,
+          'goal-banner',
+        ),
+      );
+    }
 
     if (lastSettlementOutcome) {
       const o = lastSettlementOutcome;
@@ -2830,9 +3502,11 @@ function renderBook() {
   if (panel==='summary') {
     const buttons=node('div','','dialog-actions');
     buttons.append(
-      action('🏪 前往生涯商店升級', () => openPanel('career')),
+      action('📸 生成對帳單梗圖', () => openPanel('statement'), true),
+      action('🌐 上傳全球英雄榜', () => { void uploadCurrentScoreToLeaderboard(account, true); }),
+      action('🏪 生涯商店升級', () => openPanel('career')),
       action('體驗結局現場', () => closePanel()),
-      action('開始新的一輪', () => { restart(); closePanel(); }, true),
+      action('開始新的一輪', () => { restart(); closePanel(); }),
     );
     content.append(buttons);
   }
@@ -2848,6 +3522,9 @@ function restart() {
   shiftShortProfits = false;
   shiftTacoSeen = 0;
   shiftMarginCalls = 0;
+  shiftZhezheBlessingUsed = false;
+  shiftBossBonusClaimed = false;
+  shiftLoanPrompted = false;
   stats = createComedyStats();
   caffeineStacks = 0;
   panicAlarmUntil = 0;
@@ -2895,7 +3572,7 @@ function showModes() {
 
   const holidayButton=action('🏖️ 休市放假模式（收盤行情 ＋ 逛台北街頭）',()=>switchMode('holiday'));
   holidayButton.classList.add('mode-choice');
-  holidayButton.append(node('small',`${latestClose().date} 收盤 · 隨時體驗假日外出電梯，下樓買珍奶、雞排、夾娃娃！`));
+  holidayButton.append(node('small',`${latestClose().date} 收盤 · 隨時體驗假日外出電梯，下樓逛全家找吉伊卡哇、買珍奶、雞排！`));
 
   const liveButton=action('授權專線即時逐筆（Massive WS · 僅美股）',()=>{
     if (mode==='live' && livePhase==='expired') { restart(); closePanel(); }
@@ -2934,11 +3611,11 @@ function switchMarket(next: MarketMode) {
 
   get('watch-eyebrow').textContent = next === 'tw'
     ? `TAIWAN MARKET · ${TW_ALL_INSTRUMENTS.length.toLocaleString()} 檔上市上櫃`
-    : 'MARKET WATCH · 3,010 INSTRUMENTS';
+    : 'MARKET WATCH · 3,016 INSTRUMENTS';
   get<HTMLInputElement>('watch-search').placeholder = next === 'tw'
     ? '搜尋台股上市／上櫃／ETF（如 2330, 0050, 00713, 台積電）'
-    : '搜尋美股市值前 3000 檔 / 前 10 大 ETF（如 KO, VOO, GME）';
-  get('tab-etf').textContent = next === 'tw' ? '台股ETF' : 'ETF前10';
+    : '搜尋美股市值前 3000 檔 / 美股 ETF（如 KO, VOO, GME）';
+  get('tab-etf').textContent = next === 'tw' ? '台股ETF' : '美股 ETF';
   get('tab-stocks').textContent = next === 'tw' ? '上市上櫃' : '市值3000';
   document.querySelectorAll('.cur-code').forEach(el => {
     el.textContent = next === 'tw' ? 'TWD' : 'USD';
@@ -3028,12 +3705,19 @@ get('watch-tabs').querySelectorAll<HTMLButtonElement>('button').forEach(btn => {
 get('hud-pk').onclick=()=>openPanel('pk');
 get('btn-pk').onclick=()=>openPanel('pk');
 get('btn-menu').onclick=()=>openPanel('menu');
+get('btn-leaderboard').onclick=()=>openPanel('leaderboard');
 get('btn-career').onclick=()=>openPanel('career');
 get('btn-map').onclick=()=>openPanel('map');
 get('hud-map').onclick=()=>openPanel('map');
 get('btn-floor-map').onclick=()=>openPanel('map');
 get('btn-taipei-map').onclick=()=>openPanel('map');
 get('btn-er-map').onclick=()=>openPanel('map');
+get('btn-mansion-map').onclick=()=>openPanel('map');
+get('btn-mansion-wine').onclick=()=>handleInteract('mansion-wine');
+get('btn-mansion-car').onclick=()=>handleInteract('mansion-car');
+get('btn-mansion-butler').onclick=()=>handleInteract('npc-butler');
+get('btn-mansion-exit').onclick=()=>handleInteract('floor-door');
+get('btn-loan').onclick=()=>openPanel('loan');
 get('btn-iv').onclick=()=>handleInteract('iv-drip');
 get('btn-er-bill').onclick=()=>handleInteract('er-bill');
 get('btn-er-doc').onclick=()=>handleInteract('npc-doctor');
@@ -3080,9 +3764,101 @@ get('btn-scene').onclick=()=>{
   if (activeScene === 'floor') handleInteract('rooftop-door');
   else handleInteract('floor-door');
 };
+function syncMobileHud(
+  curBike: { riding: boolean; speedKmh: number; parked: boolean },
+  activeWeapon: WeaponId,
+  raidActiveNow: boolean,
+) {
+  const mobInteract = document.getElementById('mob-interact');
+  if (mobInteract) {
+    if (roomTarget) {
+      const compact = roomTarget.label.length > 12 ? roomTarget.label.slice(0, 12) + '…' : roomTarget.label;
+      mobInteract.textContent = compact;
+    } else if (activeScene === 'floor') {
+      mobInteract.textContent = '⚡ 終端';
+    } else {
+      mobInteract.textContent = '🏢 回42F';
+    }
+  }
+  const mobAttack = document.getElementById('mob-attack');
+  if (mobAttack) {
+    mobAttack.hidden = !(activeScene === 'floor' && (activeWeapon !== 'none' || raidActiveNow));
+  }
+  const mobBikeRow = document.getElementById('mob-bike-row');
+  if (mobBikeRow) {
+    mobBikeRow.hidden = activeScene !== 'taipei';
+  }
+  const mobBikeBell = document.getElementById('mob-bike-bell');
+  if (mobBikeBell) {
+    mobBikeBell.hidden = !(activeScene === 'taipei' && curBike.riding);
+  }
+  const mobBikeToggle = document.getElementById('mob-bike-toggle');
+  if (mobBikeToggle) {
+    mobBikeToggle.textContent = curBike.riding
+      ? '🚲 下車'
+      : curBike.parked
+        ? '🚲 續騎'
+        : '🚲 騎車';
+  }
+  const joyHint = document.getElementById('mobile-joy-hint');
+  if (joyHint) {
+    joyHint.textContent = activeScene === 'taipei' && curBike.riding ? '騎乘' : '移動';
+  }
+}
+
+function applyUiMode(next: UiMode, persist = false) {
+  uiMode = next;
+  document.body.classList.toggle('mobile-mode', next === 'mobile');
+  const mobControls = document.getElementById('mobile-controls');
+  if (mobControls) mobControls.hidden = next !== 'mobile';
+  const uiBtn = document.getElementById('btn-ui-mode');
+  if (uiBtn) {
+    const labelSpan = uiBtn.querySelector('span');
+    if (labelSpan) labelSpan.textContent = next === 'mobile' ? '💻 電腦版' : '📱 手機版';
+  }
+  if (next !== 'mobile') {
+    mobileJoystick?.reset();
+    room?.setVirtualMove(0, 0);
+  }
+  if (persist) {
+    try {
+      window.localStorage?.setItem(UI_MODE_STORAGE_KEY, next);
+    } catch {
+      /* Ignore storage quota errors. */
+    }
+  }
+  room?.resize();
+  renderComedyHud(current());
+}
+
+get('btn-ui-mode').onclick = () => {
+  const next: UiMode = uiMode === 'mobile' ? 'desktop' : 'mobile';
+  applyUiMode(next, true);
+  toast(next === 'mobile' ? '📱 已切換為手機觸控版介面（左下搖桿＋右下動作鍵）' : '💻 已切換回電腦鍵盤滑鼠版介面！');
+};
+get('mob-phone').onclick = openPhoneTerminal;
+get('mob-interact').onclick = () => {
+  if (roomTarget) handleInteract(roomTarget.id);
+  else if (activeScene === 'floor') openPanel('terminal');
+  else setScene('floor');
+};
+get('mob-attack').onclick = () => performAttack();
+get('mob-bike-toggle').onclick = () => toggleOrRentYouBike();
+get('mob-bike-bell').onclick = () => ringYouBikeBell();
+
+get('wallet-hud').onclick=()=>openPanel('career');
 get('btn-taipei').onclick=()=>handleInteract('taipei-door');
+get('btn-ubike').onclick=()=>toggleOrRentYouBike();
+get('btn-ubike-bell').onclick=()=>ringYouBikeBell();
+get('btn-familymart').onclick=()=>handleInteract('familymart');
 get('btn-boba').onclick=()=>handleInteract('boba');
 get('btn-chicken').onclick=()=>handleInteract('chicken');
+get('btn-stinky-tofu').onclick=()=>handleInteract('stinky-tofu');
+get('btn-oyster-omelet').onclick=()=>handleInteract('oyster-omelet');
+get('btn-pepper-bun').onclick=()=>handleInteract('pepper-bun');
+get('btn-bubble-waffle').onclick=()=>handleInteract('bubble-waffle');
+get('btn-ring-toss').onclick=()=>handleInteract('ring-toss');
+get('btn-balloon-darts').onclick=()=>handleInteract('balloon-darts');
 get('btn-claw').onclick=()=>handleInteract('claw');
 get('btn-scooter').onclick=()=>handleInteract('scooter');
 get('btn-back-floor').onclick=()=>handleInteract('floor-door');
@@ -3145,6 +3921,16 @@ window.addEventListener('keydown', event => {
       equipWeapon('none');
       return;
     }
+    if (event.code === 'KeyQ' && activeScene === 'taipei' && (room?.getBikeState().riding || bikeState.riding)) {
+      event.preventDefault();
+      toggleOrRentYouBike();
+      return;
+    }
+    if (event.code === 'Space' && activeScene === 'taipei' && (room?.getBikeState().riding || bikeState.riding)) {
+      event.preventDefault();
+      ringYouBikeBell();
+      return;
+    }
     if (event.code === 'Space' && (equippedWeapon !== 'none' || room?.getCombatState().raidActive)) {
       event.preventDefault();
       performAttack();
@@ -3165,8 +3951,36 @@ try {
     },
     onAttackInput: performAttack,
     onRaidEvent: handleRaidEvent,
+    onBikeStateChange: next => {
+      bikeState = next;
+      const bikeSpeedEl = document.getElementById('bike-speed');
+      if (bikeSpeedEl) bikeSpeedEl.textContent = `${next.speedKmh} km/h`;
+      const bikeHudEl = document.getElementById('bike-hud');
+      if (bikeHudEl) bikeHudEl.hidden = !(activeScene === 'taipei' && next.riding);
+      const ubikeBtn = document.getElementById('btn-ubike');
+      if (ubikeBtn) {
+        ubikeBtn.classList.toggle('riding', next.riding);
+        ubikeBtn.textContent = next.riding
+          ? '🚲 停好下車 (Q)'
+          : next.parked
+            ? '🚲 續騎 YouBike (免費)'
+            : `🚲 騎 YouBike ($${NIGHT_MARKET_PRICES.ubikeRent})`;
+      }
+      const ubikeBellBtn = document.getElementById('btn-ubike-bell');
+      if (ubikeBellBtn) ubikeBellBtn.hidden = !(activeScene === 'taipei' && next.riding);
+      syncMobileHud(next, equippedWeapon, Boolean(room?.getCombatState().raidActive));
+    },
   });
 } catch (error) { get('fallback').hidden=false; console.error('3D room unavailable',error); }
+
+const joyBaseEl = document.getElementById('mobile-joy-base');
+const joyKnobEl = document.getElementById('mobile-joy-knob');
+if (joyBaseEl && joyKnobEl) {
+  mobileJoystick = attachVirtualJoystick(joyBaseEl, joyKnobEl, (x, y) => {
+    room?.setVirtualMove(x, y);
+  });
+}
+applyUiMode(uiMode, false);
 
 syncCareerBuffs();
 render();

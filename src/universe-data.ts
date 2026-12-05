@@ -1,4 +1,4 @@
-// Auto-generated US Top 3,000 Market-Cap Stocks + Top 10 ETFs
+// Auto-generated US Top 3,000 Market-Cap Stocks + ETFs
 // Tuple: [symbol, name, price, changePct, capBillions, kind, rank]
 export type RawInstrumentTuple = readonly [string, string, number, number, number, 'stock' | 'etf', number]
 export const UNIVERSE_TUPLES: readonly RawInstrumentTuple[] = [
@@ -12,6 +12,12 @@ export const UNIVERSE_TUPLES: readonly RawInstrumentTuple[] = [
   ["IEFA","iShares Core MSCI EAFE ETF (歐澳遠東)",93.28,4.17,130,"etf",8],
   ["VTV","Vanguard Value ETF (大型價值股)",223.39,4.28,138,"etf",9],
   ["BND","Vanguard Total Bond Market ETF (全美總體債券)",71.24,-0.13,125,"etf",10],
+  ["BUG","Global X Cybersecurity ETF（網路資安）",51.06,3.68,0,"etf",0],
+  ["EWT","iShares MSCI Taiwan ETF（台灣）",90.91,4.87,0,"etf",0],
+  ["TSMX","Direxion Daily TSM Bull 2X Shares（台積電單日正向兩倍）",52.58,6.48,0,"etf",0],
+  ["SOXQ","Invesco PHLX Semiconductor ETF（費城半導體）",74.28,2.58,0,"etf",0],
+  ["IEF","iShares 7-10 Year Treasury Bond ETF（美國 7 至 10 年期公債）",91.63,-0.03,0,"etf",0],
+  ["EWY","iShares MSCI South Korea ETF（韓國）",144.75,6.54,0,"etf",0],
   ["AAPL","Apple Inc.",358.54,0.83,5210.37,"stock",1],
   ["MSFT","Microsoft Corporation",492.85,0.6,3660,"stock",2],
   ["NVDA","NVIDIA Corporation",150.49,0.8,3626.81,"stock",3],

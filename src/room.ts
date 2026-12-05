@@ -12,7 +12,7 @@ import {
 import { displaySymbol, getTwInstrument, isTwSymbol } from './tw-universe.ts';
 import * as THREE from 'three';
 import type { InteractId, NpcId, NpcState, SceneId } from './comedy.ts';
-import { buildComedyWorlds, paintRaiderBubble } from './world.ts';
+import { buildComedyWorlds, paintRaiderBubble, paintTouristBubble } from './world.ts';
 import type { DynamicWorldHandles, InteractSpot, NpcRig, RoomBuildKit, WeaponId } from './world.ts';
 
 export type { WeaponId } from './world.ts';
@@ -67,6 +67,7 @@ type RoomHooks = {
   onLookMode: (locked: boolean) => void;
   onAttackInput?: () => void;
   onRaidEvent?: (event: RaidEvent) => void;
+  onBikeStateChange?: (state: { riding: boolean; speedKmh: number; parked: boolean }) => void;
 };
 
 const etClock = new Intl.DateTimeFormat('en-GB', {
@@ -589,15 +590,17 @@ const SCENE_BG: Record<SceneId, number> = {
   yacht: 0x4ca0d6,
   park: 0x1b2430,
   er: 0xdbe7e8,
+  mansion: 0x0d1526,
 };
 
 const SCENE_SPAWN: Record<SceneId, { pos: [number, number, number]; look: [number, number, number] }> = {
   floor: { pos: [.72, 1.55, 1.62], look: [-.17, 1.48, -1.35] },
   rooftop: { pos: [0, 1.55, 3.2], look: [0, 1.55, -4.8] },
-  taipei: { pos: [0, 1.55, 4.1], look: [0, 1.85, -4.5] },
+  taipei: { pos: [0, 1.55, 7.2], look: [0, 1.85, -10.0] },
   yacht: { pos: [0, 1.55, 2.4], look: [0, 1.45, -3.5] },
   park: { pos: [-0.3, 1.55, 2.6], look: [0.4, 1.1, -1.5] },
   er: { pos: [0, 1.55, 2.35], look: [-0.35, 1.38, -1.65] },
+  mansion: { pos: [0, 1.55, 4.15], look: [0, 1.15, -1.5] },
 };
 
 export function createRoom(container: HTMLElement, handlers: RoomHooks) {
@@ -610,7 +613,8 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     try { renderer = new THREE.WebGLRenderer({canvas:gpuCanvas,context}); } catch { /* Software projection below. */ }
   }
   if (renderer) {
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.7));
+    const coarse = typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse ? 1.35 : 1.7));
     renderer.outputColorSpace = THREE.SRGBColorSpace; renderer.toneMapping = THREE.NoToneMapping;
   }
   const surface = renderer?.domElement ?? canvasOf(1, 1);
@@ -851,6 +855,45 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   batchBox(1.184, .869, -.716, .237, .011, .171, material(0x3b4950), -.09);
   rod(1.09, .881, -.72, 1.25, .881, -.69, .006, brass, floorGroup);
 
+  // Luxury Desk Cosmetics unlocked via Career Shop (hidden by default)
+  const gold24k = material(0xf2c249, 0.24, 0.85);
+  const emeraldDial = material(0x166941, 0.3, 0.45);
+  const obsidian = material(0x14171c, 0.3, 0.4);
+
+  const goldKeyboardGroup = new THREE.Group();
+  goldKeyboardGroup.visible = false;
+  floorGroup.add(goldKeyboardGroup);
+  mesh(new THREE.BoxGeometry(.695, .036, .242), gold24k, -.18, .85, -.635, goldKeyboardGroup);
+  for (let col = 0; col < 15; col++) {
+    mesh(new THREE.BoxGeometry(.032, .014, .18), unlit(0xffe785), -.44 + col * .038, .874, -.635, goldKeyboardGroup);
+  }
+
+  const rolexClockGroup = new THREE.Group();
+  rolexClockGroup.position.set(-1.24, .82, -.66);
+  rolexClockGroup.rotation.y = 0.28;
+  rolexClockGroup.visible = false;
+  floorGroup.add(rolexClockGroup);
+  mesh(new THREE.BoxGeometry(.18, .028, .12), obsidian, 0, .014, 0, rolexClockGroup);
+  const clockBezel = mesh(new THREE.CylinderGeometry(.088, .088, .042, 20), gold24k, 0, .115, 0, rolexClockGroup);
+  clockBezel.rotation.x = Math.PI / 2;
+  const clockFace = mesh(new THREE.CylinderGeometry(.068, .068, .046, 18), emeraldDial, 0, .115, 0, rolexClockGroup);
+  clockFace.rotation.x = Math.PI / 2;
+  mesh(new THREE.BoxGeometry(.012, .052, .008), gold24k, 0, .13, .026, rolexClockGroup);
+
+  const goldBullGroup = new THREE.Group();
+  goldBullGroup.position.set(1.16, .82, -.52);
+  goldBullGroup.rotation.y = -0.34;
+  goldBullGroup.visible = false;
+  floorGroup.add(goldBullGroup);
+  mesh(new THREE.BoxGeometry(.26, .036, .16), obsidian, 0, .018, 0, goldBullGroup);
+  mesh(new THREE.BoxGeometry(.17, .095, .082), gold24k, -.01, .095, 0, goldBullGroup);
+  mesh(new THREE.BoxGeometry(.075, .07, .072), gold24k, .088, .118, 0, goldBullGroup);
+  mesh(new THREE.CylinderGeometry(.009, .012, .065, 8), gold24k, .112, .165, -.026, goldBullGroup).rotation.z = -0.45;
+  mesh(new THREE.CylinderGeometry(.009, .012, .065, 8), gold24k, .112, .165, .026, goldBullGroup).rotation.z = -0.45;
+  for (const [lx, lz] of [[-.07, -.026], [-.07, .026], [.045, -.026], [.045, .026]]) {
+    mesh(new THREE.CylinderGeometry(.012, .01, .05, 8), gold24k, lx!, .048, lz!, goldBullGroup);
+  }
+
   // Rolling chair
   const chairMat = material(0x35434a, .9);
   const chairX = 2.32, chairZ = -.15;
@@ -947,6 +990,36 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   mesh(new THREE.BoxGeometry(0.014, 0.36, 0.072), paleIron, 0, 0.20, -0.015, knifeGroup);
   mesh(new THREE.BoxGeometry(0.008, 0.35, 0.012), unlit(0xe5eef2), 0, 0.20, -0.055, knifeGroup);
 
+  // First-person 3D YouBike 2.0 handlebar + wire basket attached to camera before canvasProjector traversal
+  const ubikeRig = new THREE.Group();
+  ubikeRig.position.set(0, -0.45, -0.66);
+  ubikeRig.visible = false;
+  camera.add(ubikeRig);
+
+  const ubikeHandlebarGroup = new THREE.Group();
+  ubikeRig.add(ubikeHandlebarGroup);
+  const ybYellowMat = material(0xf6c91c, 0.35, 0.25);
+  const ybWhiteMat = material(0xf3f5f1, 0.38, 0.15);
+  const ybMetalMat = material(0xadb5bd, 0.35, 0.65);
+  const ybGripMat = material(0x1b1e22, 0.72, 0.08);
+  // Stem & horizontal handlebar
+  rod(0, -0.18, 0.02, 0, 0.05, 0.0, 0.020, ybWhiteMat, ubikeHandlebarGroup);
+  rod(-0.27, 0.06, 0.0, 0.27, 0.06, 0.0, 0.014, ybMetalMat, ubikeHandlebarGroup);
+  mesh(new THREE.BoxGeometry(0.12, 0.036, 0.036), ybGripMat, -0.23, 0.06, 0.0, ubikeHandlebarGroup);
+  mesh(new THREE.BoxGeometry(0.12, 0.036, 0.036), ybGripMat, 0.23, 0.06, 0.0, ubikeHandlebarGroup);
+  // Center yellow YouBike 2.0 stem cap & display pod
+  mesh(new THREE.BoxGeometry(0.065, 0.03, 0.055), ybYellowMat, 0, 0.078, -0.01, ubikeHandlebarGroup);
+  mesh(new THREE.BoxGeometry(0.045, 0.012, 0.035), unlit(0x6de3b5), 0, 0.094, -0.01, ubikeHandlebarGroup);
+  // Right-side silver bike bell
+  const ubikeBellCap = mesh(new THREE.CylinderGeometry(0.026, 0.028, 0.024, 12), ybMetalMat, 0.145, 0.088, 0.0, ubikeHandlebarGroup);
+  // Front wire basket & signature yellow YouBike 2.0 badge plate
+  mesh(new THREE.BoxGeometry(0.32, 0.014, 0.22), ybMetalMat, 0, -0.13, -0.19, ubikeHandlebarGroup);
+  mesh(new THREE.BoxGeometry(0.32, 0.17, 0.014), ybMetalMat, 0, -0.045, -0.29, ubikeHandlebarGroup);
+  mesh(new THREE.BoxGeometry(0.014, 0.17, 0.22), ybMetalMat, -0.155, -0.045, -0.19, ubikeHandlebarGroup);
+  mesh(new THREE.BoxGeometry(0.014, 0.17, 0.22), ybMetalMat, 0.155, -0.045, -0.19, ubikeHandlebarGroup);
+  mesh(new THREE.BoxGeometry(0.32, 0.022, 0.022), ybMetalMat, 0, 0.04, -0.085, ubikeHandlebarGroup);
+  mesh(new THREE.BoxGeometry(0.24, 0.09, 0.016), ybYellowMat, 0, -0.045, -0.30, ubikeHandlebarGroup);
+
   // Commit instanced box batches inside floorGroup
   for (const [mat, matrices] of boxBatches) {
     const batch = new THREE.InstancedMesh(unit, mat, matrices.length);
@@ -958,7 +1031,8 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
 
   const softwareRender = renderer ? undefined : canvasProjector(surface, scene, camera);
   let dirty = true, enabled = true, frame = 0, yaw = 0, pitch = 0;
-  let prevTime = performance.now(), dragging = false, lastX = 0, lastY = 0, travel = 0, hasMoved = false;
+  let prevTime = performance.now(), lookPointerId: number | null = null, lastX = 0, lastY = 0, travel = 0, hasMoved = false;
+  let virtualMoveX = 0, virtualMoveY = 0;
   let currentScene: SceneId = 'floor';
   let currentTarget: RoomTarget = null;
   let lastSoftDraw = 0;
@@ -976,6 +1050,9 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       qingliu: { id: 'qingliu', name: '指數化傳教士 清流君', role: '只買大盤 ETF', mood: 'happy', prop: 'clipboard', line: '' },
       buffett: { id: 'buffett', name: '奧馬哈股神 巴菲特', role: '波克夏前十大滿倉', mood: 'happy', prop: 'can', line: '' },
       doctor: { id: 'doctor', name: '信義急診主治 陳醫師', role: '專治爆倉與折疊椅腦震盪', mood: 'nagging', prop: 'clipboard', line: '' },
+      zhezhe: { id: 'zhezhe', name: '全台灣最強分析師 哲哲', role: '190吋折折新聞台本尊', mood: 'nagging', prop: 'phone', line: '' },
+      boss: { id: 'boss', name: '董事長 Jenson', role: '華西街42F魚缸室掌門', mood: 'happy', prop: 'can', line: '' },
+      butler: { id: 'butler', name: '私人管家 Sebastian', role: '信義區旋轉豪宅總管', mood: 'happy', prop: 'champagne', line: '' },
     },
     tickerText: '按 E 使用終端、敲木魚、擲硬幣或逛台北！',
     panicArmed: false,
@@ -989,6 +1066,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   let coinAnimUntil = 0;
   let champagneAnimUntil = 0;
   let clawAnimUntil = 0;
+  let chiikawaAnimUntil = 0;
   let currentWeapon: WeaponId = 'none';
   let pistolAnimUntil = 0;
   let muzzleUntil = 0;
@@ -999,6 +1077,22 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
   let knockdownUntil = 0;
   let combatDamageMult = 1;
   let combatDamageTakenMult = 1;
+  let ridingBike = false;
+  let bikeParked = false;
+  let bikeSpeed = 0;
+  let bikeSteerVisual = 0;
+  let bikePedalPhase = 0;
+  let bikeBellAnimUntil = 0;
+  let lastReportedBikeKey = '';
+  let baseFov = 54;
+
+  function reportBikeState(force = false) {
+    const speedKmh = ridingBike ? Math.round(Math.abs(bikeSpeed) * 3.6) : 0;
+    const key = `${ridingBike ? 1 : 0}|${bikeParked ? 1 : 0}|${speedKmh}`;
+    if (!force && key === lastReportedBikeKey) return;
+    lastReportedBikeKey = key;
+    handlers.onBikeStateChange?.({ riding: ridingBike, speedKmh, parked: bikeParked });
+  }
 
   const keys = new Set<string>();
   const controller = new AbortController();
@@ -1021,6 +1115,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     let best: { spot: InteractSpot; score: number } | null = null;
     for (const spot of world.spots) {
       if (spot.scene !== currentScene || spot.id === 'terminal') continue;
+      if (spot.id === 'ubike-parked' && (!world.parkedPlayerBike.visible || ridingBike)) continue;
       const p = spotPosition(spot);
       const dist = camera.position.distanceTo(p);
       if (dist > spot.radius) continue;
@@ -1057,7 +1152,20 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
 
   function applySceneSpawn(sceneId: SceneId) {
     currentScene = sceneId;
-    for (const id of ['floor', 'rooftop', 'taipei', 'yacht', 'park', 'er'] as const) {
+    if (sceneId !== 'taipei' && (ridingBike || bikeParked)) {
+      ridingBike = false;
+      bikeParked = false;
+      bikeSpeed = 0;
+      bikeSteerVisual = 0;
+      ubikeRig.visible = false;
+      world.parkedPlayerBike.visible = false;
+      if (camera.fov !== baseFov) {
+        camera.fov = baseFov;
+        camera.updateProjectionMatrix();
+      }
+      reportBikeState(true);
+    }
+    for (const id of ['floor', 'rooftop', 'taipei', 'yacht', 'park', 'er', 'mansion'] as const) {
       world.groups[id].visible = id === sceneId;
     }
     scene.background = new THREE.Color(SCENE_BG[sceneId]);
@@ -1068,6 +1176,9 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     pitch = camera.rotation.x;
     dirty = true;
     keys.clear();
+    virtualMoveX = 0;
+    virtualMoveY = 0;
+    lookPointerId = null;
     updateTarget();
   }
   applySceneSpawn('floor');
@@ -1077,40 +1188,50 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     if (renderer) renderer.setSize(w, h, false);
     else {surface.width = Math.round(w); surface.height = Math.round(h);}
     dirty = true; camera.aspect = w / h;
-    camera.fov = camera.aspect < 1.1 ? 67 : 54; camera.updateProjectionMatrix();
+    baseFov = camera.aspect < 1.1 ? 67 : 54;
+    camera.fov = baseFov; camera.updateProjectionMatrix();
   }
   const resizeObserver = new ResizeObserver(resize); resizeObserver.observe(container); resize();
   const ownsLock = () => document.pointerLockElement === surface;
-  function rotate(dx: number, dy: number) {
-    yaw -= dx * .0021; pitch = THREE.MathUtils.clamp(pitch - dy * .0021, -1.18, 1.11);
+  function rotate(dx: number, dy: number, sensitivity = .0021) {
+    yaw -= dx * sensitivity; pitch = THREE.MathUtils.clamp(pitch - dy * sensitivity, -1.18, 1.11);
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
     updateTarget();
     dirty = true;
   }
   surface.addEventListener('pointerdown', event => {
-    if (!enabled || event.button !== 0) return;
+    if (!enabled || (event.pointerType === 'mouse' && event.button !== 0)) return;
     if (ownsLock()) {
       if (currentWeapon !== 'none' || raidActive) handlers.onAttackInput?.();
       return;
     }
-    surface.focus({preventScroll:true}); dragging = true; hasMoved = false; lastX = event.clientX; lastY = event.clientY;
-    surface.setPointerCapture(event.pointerId); surface.style.cursor = 'grabbing';
+    if (lookPointerId !== null) return;
+    surface.focus({preventScroll:true}); lookPointerId = event.pointerId; hasMoved = false; lastX = event.clientX; lastY = event.clientY;
+    try { surface.setPointerCapture(event.pointerId); } catch { /* Ignore capture fallback. */ }
+    surface.style.cursor = 'grabbing';
   }, listen);
   surface.addEventListener('pointermove', event => {
-    if (!enabled || !dragging || ownsLock()) return;
+    if (!enabled || event.pointerId !== lookPointerId || ownsLock()) return;
     const dx = event.clientX - lastX, dy = event.clientY - lastY;
     if (Math.abs(dx) + Math.abs(dy) > 1) hasMoved = true;
-    rotate(dx, dy); lastX = event.clientX; lastY = event.clientY;
+    const sensitivity = event.pointerType === 'touch' ? .0036 : .0021;
+    rotate(dx, dy, sensitivity); lastX = event.clientX; lastY = event.clientY;
   }, listen);
   surface.addEventListener('pointerup', event => {
-    const click = dragging && !hasMoved;
-    dragging = false; surface.style.cursor = 'grab';
+    if (event.pointerId !== lookPointerId) return;
+    const click = !hasMoved;
+    lookPointerId = null; surface.style.cursor = 'grab';
     if (surface.hasPointerCapture(event.pointerId)) surface.releasePointerCapture(event.pointerId);
     if (enabled && click && event.pointerType === 'mouse' && surface.requestPointerLock) {
       try { const result = surface.requestPointerLock(); if (result) result.catch(() => {}); } catch { /* Mouse drag remains available. */ }
     }
   }, listen);
-  surface.addEventListener('pointercancel', () => {dragging = false; surface.style.cursor = 'grab';}, listen);
+  surface.addEventListener('pointercancel', event => {
+    if (event.pointerId === lookPointerId) {
+      lookPointerId = null;
+      surface.style.cursor = 'grab';
+    }
+  }, listen);
   document.addEventListener('mousemove', event => {if (enabled && ownsLock()) rotate(event.movementX, event.movementY);}, listen);
   document.addEventListener('pointerlockchange', () => {keys.clear(); handlers.onLookMode(ownsLock());}, listen);
   const editable = (el: EventTarget | null) => el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
@@ -1123,8 +1244,8 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     }
   }, listen);
   window.addEventListener('keyup', event => {keys.delete(event.code);}, listen);
-  window.addEventListener('blur', () => {keys.clear(); dragging = false;}, listen);
-  document.addEventListener('visibilitychange', () => {if (document.hidden) keys.clear();}, listen);
+  window.addEventListener('blur', () => {keys.clear(); virtualMoveX = 0; virtualMoveY = 0; lookPointerId = null;}, listen);
+  document.addEventListener('visibilitychange', () => {if (document.hidden) { keys.clear(); virtualMoveX = 0; virtualMoveY = 0; lookPointerId = null; }}, listen);
 
   function canStand(x: number, z: number): boolean {
     if (currentScene === 'floor') {
@@ -1157,6 +1278,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       if (x > 5.92 && x < 6.48 && z > 7.28) return false;
       if (Math.hypot(x - 7.35, z - 9.8) <= .58) return false;
       if (Math.hypot(x - 9.65, z - 7.4) <= .52) return false;
+      if (Math.hypot(x - 9.45, z - 2.25) <= .48) return false;
       return Math.hypot(x - chairX, z - chairZ) > .48 && Math.hypot(x - plantX, z - plantZ) > .46;
     }
     if (currentScene === 'rooftop') {
@@ -1166,12 +1288,10 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       return true;
     }
     if (currentScene === 'taipei') {
-      if (x < -5.85 || x > 5.85 || z < -5.35 || z > 5.25) return false;
-      // Boba & Chicken stands on west sidewalk
-      if (x < -3.7 && z > -4.2 && z < 2.2) return false;
-      // Claw machines & scooters on east sidewalk
-      if (x > 3.6 && z > -3.7 && z < 3.0) return false;
-      if (Math.hypot(x + 2.7, z + 2.4) <= .48 || Math.hypot(x - 2.8, z + 2.2) <= .48) return false;
+      if (x < -3.45 || x > 3.45 || z < -35.2 || z > 8.6) return false;
+      // Auntie & Ah-Zhe fixed NPCs
+      if (Math.hypot(x - 3.25, z + 25.8) <= 0.48) return false;
+      if (Math.hypot(x - 3.1, z + 8.6) <= 0.48) return false;
       return true;
     }
     if (currentScene === 'yacht') {
@@ -1194,6 +1314,13 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       // Dr. Chen & IV stand
       if (Math.hypot(x - 0.75, z + 1.55) <= 0.48) return false;
       if (Math.hypot(x + 0.68, z + 1.65) <= 0.34) return false;
+      return true;
+    }
+    if (currentScene === 'mansion') {
+      if (x < -5.85 || x > 5.85 || z < -5.45 || z > 5.05) return false;
+      if (Math.hypot(x, z + 1.5) <= 2.42) return false;
+      if (x < -3.45 && z > -1.75 && z < 0.75) return false;
+      if (Math.hypot(x - 3.4, z + 0.8) <= 0.48) return false;
       return true;
     }
     // park
@@ -1252,6 +1379,13 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       faceBillboard(world.qingliu);
       world.buffett.rightArm.rotation.x = -.5 + Math.sin(t * 1.9) * .14;
       faceBillboard(world.buffett);
+
+      // 3D Pink-Suit Zhezhe & CEO Boss animations
+      world.zhezhe.rightArm.rotation.x = -1.25 + Math.sin(t * 5.4) * .28;
+      world.zhezhe.leftArm.rotation.x = -.35 + Math.cos(t * 3.2) * .15;
+      faceBillboard(world.zhezhe);
+      world.boss.rightArm.rotation.x = -.35 + Math.sin(t * 2.2) * .22;
+      faceBillboard(world.boss);
 
       // Angry Retail Raiders chase/subdued AI
       for (let i = 0; i < world.raiders.length; i++) {
@@ -1410,12 +1544,101 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       world.taipeiAhzhe.rightArm.rotation.x = -.4 + Math.cos(t * 5.2) * .25;
       faceBillboard(world.taipeiAuntie);
       faceBillboard(world.taipeiAhzhe);
+
+      // Night market stall vendors animation
+      for (const v of world.nightMarketVendors) {
+        const p = t * 5.0 + v.phase;
+        if (v.style === 'shake') {
+          v.rig.rightArm.rotation.x = -1.05 + Math.sin(p * 2.8) * 0.35;
+          v.rig.leftArm.rotation.x = -1.05 - Math.sin(p * 2.8) * 0.35;
+        } else if (v.style === 'cook') {
+          v.rig.rightArm.rotation.x = -0.82 + Math.sin(p * 1.5) * 0.25;
+          v.rig.leftArm.rotation.x = -0.3 + Math.cos(p * 1.2) * 0.12;
+        } else {
+          v.rig.rightArm.rotation.x = -2.15 + Math.sin(p * 1.2) * 0.35;
+          v.rig.leftArm.rotation.x = -0.25;
+        }
+      }
+
+      // Rising food stall steam
+      if (!comedyState.reducedMotion) {
+        world.nightMarketSteam.forEach((s, i) => {
+          const cycle = ((t * 0.45 + i * 0.27) % 1);
+          s.position.y = 1.42 + (i >= 5 ? 0.52 : 0) + cycle * 0.55;
+          const sc = 0.7 + Math.sin(cycle * Math.PI) * 0.45;
+          s.scale.setScalar(sc);
+        });
+      }
+
+      // 16 animated night market tourists (walkers + stall browsers)
+      const spotlightIdx = Math.floor(t / 4.2) % Math.max(1, world.nightMarketTourists.length);
+      world.nightMarketTourists.forEach((tObj, idx) => {
+        if (tObj.mode === 'walk') {
+          const nextZ = tObj.rig.root.position.z + tObj.dir * tObj.speed * dt;
+          if (nextZ >= tObj.zMax) {
+            tObj.rig.root.position.z = tObj.zMax;
+            tObj.dir = -1;
+          } else if (nextZ <= tObj.zMin) {
+            tObj.rig.root.position.z = tObj.zMin;
+            tObj.dir = 1;
+          } else {
+            tObj.rig.root.position.z = nextZ;
+          }
+          tObj.rig.root.position.x = tObj.laneX;
+          tObj.rig.root.rotation.y = tObj.dir > 0 ? 0 : Math.PI;
+          const stride = Math.sin(t * 6.4 * tObj.speed + tObj.phase);
+          tObj.leftLeg.rotation.x = stride * 0.42;
+          tObj.rightLeg.rotation.x = -stride * 0.42;
+          tObj.rig.leftArm.rotation.x = -stride * 0.34;
+          tObj.rig.rightArm.rotation.x = stride * 0.34;
+          tObj.rig.root.position.y = 0.02 + Math.abs(stride) * 0.02;
+        } else {
+          const idle = Math.sin(t * 2.4 + tObj.phase);
+          tObj.rig.head.rotation.y = idle * 0.18;
+          tObj.rig.rightArm.rotation.x = -0.65 + idle * 0.14;
+        }
+
+        const dist = Math.hypot(
+          camera.position.x - tObj.rig.root.position.x,
+          camera.position.z - tObj.rig.root.position.z,
+        );
+        if (ridingBike && Math.abs(bikeSpeed) > 1.2 && dist < 2.6 && nowMs > tObj.reactUntil) {
+          tObj.reactUntil = nowMs + 2600;
+        }
+        const reacting = nowMs < tObj.reactUntil;
+        const showBubble = reacting || dist < 4.3 || idx === spotlightIdx;
+        tObj.rig.bubbleMesh.visible = showBubble;
+        if (showBubble) {
+          paintTouristBubble(
+            tObj,
+            reacting ? tObj.reactLine : tObj.line,
+            reacting ? '#f6c91c' : '#ffd56b',
+          );
+          faceBillboard(tObj.rig);
+        }
+      });
+
       if (nowMs < clawAnimUntil) {
         const p = 1 - (clawAnimUntil - nowMs) / 900;
         world.clawHead.position.y = 1.72 - Math.sin(p * Math.PI) * .36;
-        world.clawHead.position.z = -2.3 + Math.sin(p * Math.PI * 2) * .28;
+        world.clawHead.position.z = -8.6 + Math.sin(p * Math.PI * 2) * .28;
       } else {
-        world.clawHead.position.set(4.82, 1.72, -2.3);
+        world.clawHead.position.set(5.12, 1.72, -8.6);
+      }
+      if (!comedyState.reducedMotion) {
+        if (nowMs < chiikawaAnimUntil) {
+          const p = 1 - (chiikawaAnimUntil - nowMs) / 1100;
+          const hop = Math.abs(Math.sin(p * Math.PI * 2));
+          world.taipeiChiikawa.position.y = .09 + hop * .24;
+          world.taipeiChiikawa.rotation.z = Math.sin(p * Math.PI * 6) * .09;
+          const stretch = 1 + hop * .08;
+          world.taipeiChiikawa.scale.set(1 / Math.sqrt(stretch), stretch, 1 / Math.sqrt(stretch));
+        } else {
+          world.taipeiChiikawa.position.y = .09;
+          world.taipeiChiikawa.rotation.z = Math.sin(t * 11.0) * .022;
+          const breath = 1 + Math.sin(t * 3.8) * .025;
+          world.taipeiChiikawa.scale.set(1 + (1 - breath) * .5, breath, 1 + (1 - breath) * .5);
+        }
       }
       moved = true;
     } else if (currentScene === 'yacht') {
@@ -1435,6 +1658,13 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       if (world.updateNewsBroadcast(Math.floor(nowMs / 4000))) dirty = true;
       world.erDoctor.rightArm.rotation.x = -0.52 + Math.sin(t * 2.6) * 0.12;
       faceBillboard(world.erDoctor);
+      moved = true;
+    } else if (currentScene === 'mansion') {
+      if (!comedyState.reducedMotion) {
+        world.supercarTurntable.rotation.y = (world.supercarTurntable.rotation.y + dt * 0.36) % (Math.PI * 2);
+      }
+      world.butler.rightArm.rotation.x = -0.55 + Math.sin(t * 2.1) * 0.12;
+      faceBillboard(world.butler);
       moved = true;
     }
 
@@ -1475,25 +1705,96 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     frame = requestAnimationFrame(render);
     const dt = Math.min((time - prevTime) / 1000, .05); prevTime = time;
     if (document.hidden || !container.clientWidth || !container.clientHeight) return;
-    if (keys.size && enabled) {
-      const forward = Number(keys.has('KeyW')) - Number(keys.has('KeyS'));
-      const side = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
-      const baseSpeed = comedyState.caffeineLevel >= 1
-        ? Math.min(4.2, 2.35 + comedyState.caffeineLevel * .42)
-        : 2.18;
-      const step = baseSpeed * dt / Math.max(1, Math.hypot(side, forward));
-      const dx = (Math.cos(yaw) * side - Math.sin(yaw) * forward) * step;
-      const dz = (-Math.sin(yaw) * side - Math.cos(yaw) * forward) * step;
-      if (canStand(camera.position.x + dx, camera.position.z)) camera.position.x += dx;
-      if (canStand(camera.position.x, camera.position.z + dz)) camera.position.z += dz;
-      travel += Math.hypot(dx, dz);
-      baseY = 1.55 + Math.sin(travel * 8.4) * .014;
-      updateTarget();
-      dirty = true;
+    if (currentScene === 'taipei' && ridingBike) {
+      if (enabled) {
+        const throttle = THREE.MathUtils.clamp((Number(keys.has('KeyW')) - Number(keys.has('KeyS'))) + virtualMoveY, -1, 1);
+        const steer = THREE.MathUtils.clamp((Number(keys.has('KeyA')) - Number(keys.has('KeyD'))) - virtualMoveX, -1, 1);
+        if (throttle > 0.05) {
+          bikeSpeed = Math.min(7.4, bikeSpeed + 7.2 * throttle * dt);
+        } else if (throttle < -0.05) {
+          bikeSpeed = Math.max(-1.6, bikeSpeed + (bikeSpeed > 0 ? 12.0 : 4.2) * throttle * dt);
+        } else {
+          bikeSpeed *= Math.exp(-2.1 * dt);
+          if (Math.abs(bikeSpeed) < 0.04) bikeSpeed = 0;
+        }
+        const turnScale = Math.abs(bikeSpeed) > 0.25 ? 1.0 : 0.65;
+        if (Math.abs(steer) > 0.05) {
+          yaw += steer * 1.85 * turnScale * dt;
+          dirty = true;
+        }
+        bikeSteerVisual += (steer * 0.36 - bikeSteerVisual) * Math.min(1, dt * 10);
+        if (Math.abs(bikeSpeed) > 0.02) {
+          const dx = -Math.sin(yaw) * bikeSpeed * dt;
+          const dz = -Math.cos(yaw) * bikeSpeed * dt;
+          let hitWall = false;
+          if (canStand(camera.position.x + dx, camera.position.z)) camera.position.x += dx;
+          else hitWall = true;
+          if (canStand(camera.position.x, camera.position.z + dz)) camera.position.z += dz;
+          else hitWall = true;
+          if (hitWall) bikeSpeed *= 0.35;
+          bikePedalPhase += Math.abs(bikeSpeed) * dt * 2.4;
+          updateTarget();
+          dirty = true;
+        } else if (Math.abs(steer) > 0.05) {
+          updateTarget();
+        }
+      } else {
+        bikeSpeed = 0;
+        bikeSteerVisual *= Math.exp(-8 * dt);
+      }
+      baseY = 1.68 + Math.sin(bikePedalPhase) * 0.011;
+      const targetFov = baseFov + Math.min(4.8, Math.max(0, bikeSpeed) * 0.65);
+      if (Math.abs(camera.fov - targetFov) > 0.05) {
+        camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 8);
+        camera.updateProjectionMatrix();
+        dirty = true;
+      }
+      ubikeRig.visible = true;
+      ubikeHandlebarGroup.rotation.y = bikeSteerVisual;
+      ubikeHandlebarGroup.rotation.z = -bikeSteerVisual * 0.14;
+      ubikeRig.position.y = -0.45 + Math.sin(bikePedalPhase * 2) * 0.006;
+      if (time < bikeBellAnimUntil) {
+        const bp = 1 - (bikeBellAnimUntil - time) / 260;
+        ubikeBellCap.position.y = 0.088 + Math.sin(bp * Math.PI * 4) * 0.014;
+      } else {
+        ubikeBellCap.position.y = 0.088;
+      }
+      reportBikeState();
+    } else {
+      ubikeRig.visible = false;
+      if (Math.abs(camera.fov - baseFov) > 0.05) {
+        camera.fov += (baseFov - camera.fov) * Math.min(1, dt * 10);
+        camera.updateProjectionMatrix();
+        dirty = true;
+      }
+      const rawForward = (Number(keys.has('KeyW')) - Number(keys.has('KeyS'))) + virtualMoveY;
+      const rawSide = (Number(keys.has('KeyD')) - Number(keys.has('KeyA'))) + virtualMoveX;
+      const rawLen = Math.hypot(rawSide, rawForward);
+      if (rawLen > 0.01 && enabled) {
+        const clampedLen = Math.min(1, rawLen);
+        const forward = (rawForward / rawLen) * clampedLen;
+        const side = (rawSide / rawLen) * clampedLen;
+        const baseSpeed = comedyState.caffeineLevel >= 1
+          ? Math.min(4.2, 2.35 + comedyState.caffeineLevel * .42)
+          : 2.18;
+        const step = baseSpeed * dt;
+        const dx = (Math.cos(yaw) * side - Math.sin(yaw) * forward) * step;
+        const dz = (-Math.sin(yaw) * side - Math.cos(yaw) * forward) * step;
+        if (canStand(camera.position.x + dx, camera.position.z)) camera.position.x += dx;
+        if (canStand(camera.position.x, camera.position.z + dz)) camera.position.z += dz;
+        travel += Math.hypot(dx, dz);
+        baseY = 1.55 + Math.sin(travel * 8.4) * .014;
+        updateTarget();
+        dirty = true;
+      } else if (Math.abs(baseY - 1.55) > 0.005) {
+        baseY += (1.55 - baseY) * Math.min(1, dt * 10);
+        dirty = true;
+      }
     }
 
     const animated = animateNpcAndProps(time, dt);
     const shaking = comedyState.caffeineLevel >= 3 && !comedyState.reducedMotion;
+    const bikeLean = ridingBike && !comedyState.reducedMotion ? bikeSteerVisual * Math.min(1, Math.abs(bikeSpeed) / 4.5) * 0.08 : 0;
     if (time < knockdownUntil && !comedyState.reducedMotion) {
       const p = 1 - (knockdownUntil - time) / 850;
       const drop = Math.sin(Math.min(1, p * 1.4) * Math.PI * 0.5);
@@ -1503,15 +1804,15 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
     } else if (shaking) {
       const amp = .007 * Math.min(6, comedyState.caffeineLevel - 1);
       camera.position.y = baseY + Math.sin(time * .043) * amp;
-      camera.rotation.set(pitch + Math.cos(time * .057) * amp, yaw + Math.sin(time * .051) * amp, 0, 'YXZ');
+      camera.rotation.set(pitch + Math.cos(time * .057) * amp, yaw + Math.sin(time * .051) * amp, bikeLean, 'YXZ');
       dirty = true;
     } else {
       camera.position.y = baseY;
-      camera.rotation.set(pitch, yaw, 0, 'YXZ');
+      camera.rotation.set(pitch, yaw, bikeLean, 'YXZ');
     }
     updateWeaponViewmodel(time);
 
-    const activeFx = time < woodfishAnimUntil || time < coinAnimUntil || time < champagneAnimUntil || time < clawAnimUntil || time < pistolAnimUntil || time < knifeAnimUntil || time < knockdownUntil || raidActive || Date.now() < comedyState.panicAlarmUntil;
+    const activeFx = ridingBike || time < bikeBellAnimUntil || time < woodfishAnimUntil || time < coinAnimUntil || time < champagneAnimUntil || time < clawAnimUntil || time < chiikawaAnimUntil || time < pistolAnimUntil || time < knifeAnimUntil || time < knockdownUntil || raidActive || Date.now() < comedyState.panicAlarmUntil;
     if (renderer && (animated || activeFx)) {
       dirty = true;
     } else if (!renderer && (animated || activeFx) && time - lastSoftDraw > 95) {
@@ -1628,6 +1929,9 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       world.updateNpcBubble(world.buffett, next.npcStates.buffett);
       world.updateNpcBubble(world.erDoctor, next.npcStates.doctor);
       world.updateNpcBubble(world.senpai, next.npcStates.senpai);
+      if (next.npcStates.zhezhe) world.updateNpcBubble(world.zhezhe, next.npcStates.zhezhe);
+      if (next.npcStates.boss) world.updateNpcBubble(world.boss, next.npcStates.boss);
+      if (next.npcStates.butler) world.updateNpcBubble(world.butler, next.npcStates.butler);
       const isAlarm = raidActive || Date.now() < next.panicAlarmUntil;
       world.updateMarquee(next.tickerText, isAlarm);
       if (lastBoardRows.length > 0) {
@@ -1812,20 +2116,91 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       dirty = true;
       return playerHp;
     },
+    setLuxuryUpgrades(upgrades: string[]) {
+      goldKeyboardGroup.visible = upgrades.includes('gold_keyboard');
+      rolexClockGroup.visible = upgrades.includes('rolex_clock');
+      goldBullGroup.visible = upgrades.includes('gold_bull_statue');
+      dirty = true;
+    },
     setScene(nextScene: SceneId) {
       if (nextScene !== currentScene) applySceneSpawn(nextScene);
     },
-    triggerPropAnim(kind: 'woodfish' | 'coin' | 'panic' | 'champagne' | 'claw') {
+    mountBike() {
+      if (currentScene !== 'taipei') return;
+      ridingBike = true;
+      bikeParked = false;
+      bikeSpeed = 0.6;
+      bikeSteerVisual = 0;
+      world.parkedPlayerBike.visible = false;
+      ubikeRig.visible = true;
+      updateTarget();
+      reportBikeState(true);
+      dirty = true;
+    },
+    dismountBike(returnToDock = false) {
+      if (!ridingBike && !bikeParked) return;
+      ridingBike = false;
+      bikeSpeed = 0;
+      bikeSteerVisual = 0;
+      ubikeRig.visible = false;
+      if (returnToDock) {
+        bikeParked = false;
+        world.parkedPlayerBike.visible = false;
+      } else if (currentScene === 'taipei') {
+        bikeParked = true;
+        const px = Math.max(-3.15, Math.min(3.15, camera.position.x + Math.cos(yaw) * 0.72));
+        const pz = Math.max(-34.6, Math.min(8.2, camera.position.z - Math.sin(yaw) * 0.72));
+        world.parkedPlayerBike.position.set(px, 0.03, pz);
+        world.parkedPlayerBike.rotation.y = yaw;
+        world.parkedPlayerBike.visible = true;
+      }
+      updateTarget();
+      reportBikeState(true);
+      dirty = true;
+    },
+    ringBikeBell(): number {
+      const nowMs = performance.now();
+      bikeBellAnimUntil = nowMs + 260;
+      let alerted = 0;
+      if (currentScene === 'taipei') {
+        for (const tObj of world.nightMarketTourists) {
+          const dist = Math.hypot(
+            camera.position.x - tObj.rig.root.position.x,
+            camera.position.z - tObj.rig.root.position.z,
+          );
+          if (dist < 6.8) {
+            tObj.reactUntil = nowMs + 3400;
+            alerted += 1;
+          }
+        }
+      }
+      dirty = true;
+      return alerted;
+    },
+    getBikeState() {
+      return {
+        riding: ridingBike,
+        speedKmh: ridingBike ? Math.round(Math.abs(bikeSpeed) * 3.6) : 0,
+        parked: bikeParked,
+      };
+    },
+    triggerPropAnim(kind: 'woodfish' | 'coin' | 'panic' | 'champagne' | 'claw' | 'chiikawa') {
       const nowMs = performance.now();
       if (kind === 'woodfish') woodfishAnimUntil = nowMs + 220;
       else if (kind === 'coin') coinAnimUntil = nowMs + 650;
       else if (kind === 'champagne') champagneAnimUntil = nowMs + 700;
       else if (kind === 'claw') clawAnimUntil = nowMs + 900;
+      else if (kind === 'chiikawa') chiikawaAnimUntil = nowMs + 1100;
       dirty = true;
     },
     resize,
+    setVirtualMove(x: number, y: number) {
+      virtualMoveX = Math.max(-1, Math.min(1, x));
+      virtualMoveY = Math.max(-1, Math.min(1, y));
+      dirty = true;
+    },
     setEnabled(value: boolean) {
-      enabled = value; keys.clear(); dragging = false;
+      enabled = value; keys.clear(); virtualMoveX = 0; virtualMoveY = 0; lookPointerId = null;
       if (!enabled && ownsLock()) document.exitPointerLock();
     },
     reset() {
@@ -1835,6 +2210,15 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       currentWeapon = 'none';
       raidActive = false;
       playerHp = 100;
+      ridingBike = false;
+      bikeParked = false;
+      bikeSpeed = 0;
+      bikeSteerVisual = 0;
+      virtualMoveX = 0;
+      virtualMoveY = 0;
+      lookPointerId = null;
+      ubikeRig.visible = false;
+      world.parkedPlayerBike.visible = false;
       for (const r of world.raiders) {
         r.state = 'inactive';
         r.hp = r.maxHp;
@@ -1843,6 +2227,7 @@ export function createRoom(container: HTMLElement, handlers: RoomHooks) {
       }
       updateWeaponViewmodel(performance.now());
       applySceneSpawn('floor');
+      reportBikeState(true);
     },
     dispose() {
       cancelAnimationFrame(frame); if (ownsLock()) document.exitPointerLock();
